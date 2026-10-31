@@ -78,6 +78,48 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--p90-weight", type=float, default=0.05)
     parser.add_argument("--timeout-weight", type=float, default=0.25)
     parser.add_argument("--step-penalty", type=float, default=0.002)
+    parser.add_argument(
+        "--objective-mode",
+        choices=("time_only", "risk_adjusted"),
+        default="time_only",
+        help="第二阶段默认只优化下游预测时间。",
+    )
+    parser.add_argument(
+        "--constraint-mode",
+        choices=("hard_mask", "penalty"),
+        default="hard_mask",
+        help="hard_mask会在策略采样前剔除成本上界超过阈值的动作。",
+    )
+    parser.add_argument(
+        "--cost-uncertainty-kappa",
+        type=float,
+        default=1.0,
+        help="成本上界=预测成本+kappa×集成标准差。",
+    )
+    parser.add_argument(
+        "--cost-bound-mode",
+        choices=("ensemble_ucb", "risk_p90", "max_ucb_p90"),
+        default="max_ucb_p90",
+        help="成本约束采用集成UCB、风险P90或两者较大值。",
+    )
+    parser.add_argument(
+        "--proxy-cost-limit",
+        type=float,
+        default=0.07,
+        help="代理选择使用的安全阈值；真实评价仍采用10%%。",
+    )
+    parser.add_argument(
+        "--cost-feasibility-mode",
+        choices=("bound", "probability", "hybrid"),
+        default="bound",
+        help="硬掩码使用成本上界、10%%可行概率或两者交集。",
+    )
+    parser.add_argument(
+        "--min-cost-feasible-probability",
+        type=float,
+        default=0.50,
+        help="概率硬掩码要求的最低10%%成本可行概率。",
+    )
 
     parser.add_argument("--hidden-dim", type=int, default=64)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
@@ -236,6 +278,7 @@ def _mst_result(environment: SurrogatePartitionEnvironment) -> dict[str, Any]:
     assert environment.current_prediction is not None
     prediction = environment.current_prediction["prediction"]
     uncertainty = environment.current_prediction["uncertainty"]["numeric"]
+    components = environment.score_components(environment.current_prediction)
     return {
         "total_reward": 0.0,
         "initial_score": environment.current_score,
@@ -244,6 +287,14 @@ def _mst_result(environment: SurrogatePartitionEnvironment) -> dict[str, Any]:
         "moved_customers": 0,
         "step_count": 0,
         "trace": [],
+        "cost_upper_bound": components["cost_upper_bound"],
+        "cost_upper_change_ratio": components["cost_upper_change_ratio"],
+        "proxy_cost_feasible": True,
+        "visited_candidate_count": 1,
+        "feasible_visited_count": 1,
+        "fallback_to_mst": True,
+        "hard_mask_checked_count": environment.hard_mask_total_count,
+        "hard_mask_rejected_count": environment.hard_mask_rejected_count,
         "final_prediction": {
             name: float(value)
             for name, value in prediction.items()
@@ -282,6 +333,15 @@ def main() -> int:
         p90_weight=arguments.p90_weight,
         timeout_weight=arguments.timeout_weight,
         step_penalty=arguments.step_penalty,
+        objective_mode=arguments.objective_mode,
+        constraint_mode=arguments.constraint_mode,
+        cost_uncertainty_kappa=arguments.cost_uncertainty_kappa,
+        cost_bound_mode=arguments.cost_bound_mode,
+        proxy_cost_limit=arguments.proxy_cost_limit,
+        cost_feasibility_mode=arguments.cost_feasibility_mode,
+        min_cost_feasible_probability=(
+            arguments.min_cost_feasible_probability
+        ),
     )
     ppo_config = PPOConfig(
         hidden_dim=arguments.hidden_dim,
@@ -401,6 +461,12 @@ def main() -> int:
             "score_improvement": rollout.initial_score - rollout.final_score,
             "moved_customers": rollout.moved_customers,
             "steps": len(rollout.trace),
+            "proxy_cost_feasible": rollout.proxy_cost_feasible,
+            "fallback_to_mst": rollout.fallback_to_mst,
+            "cost_upper_change_ratio": rollout.cost_upper_change_ratio,
+            "feasible_visited_count": rollout.feasible_visited_count,
+            "hard_mask_checked_count": rollout.hard_mask_checked_count,
+            "hard_mask_rejected_count": rollout.hard_mask_rejected_count,
             **update_metrics,
         })
         rollout_summary = rollout_to_dict(rollout)
@@ -491,6 +557,29 @@ def main() -> int:
                 "runs": random_results,
             },
             "prediction_cache_size": len(environment.prediction_cache),
+            "constraint_summary": {
+                "cost_limit": arguments.cost_limit,
+                "proxy_cost_limit": arguments.proxy_cost_limit,
+                "cost_uncertainty_kappa": arguments.cost_uncertainty_kappa,
+                "cost_bound_mode": arguments.cost_bound_mode,
+                "cost_feasibility_mode": arguments.cost_feasibility_mode,
+                "min_cost_feasible_probability": (
+                    arguments.min_cost_feasible_probability
+                ),
+                "all_reported_candidates_proxy_feasible": all(
+                    result["proxy_cost_feasible"]
+                    for result in (
+                        ppo_deterministic,
+                        ppo_best,
+                        greedy_result,
+                        *random_results,
+                    )
+                ),
+                "ppo_fallback_to_mst": ppo_best["fallback_to_mst"],
+                "ppo_cost_upper_change_ratio": ppo_best[
+                    "cost_upper_change_ratio"
+                ],
+            },
         }
     report = {
         "kind": "partition_surrogate_ppo_pilot",
@@ -537,6 +626,10 @@ def main() -> int:
                 "surrogate_score_improvement": result["score_improvement"],
                 "surrogate_prediction": result["final_prediction"],
                 "surrogate_uncertainty": result["final_uncertainty"],
+                "cost_upper_bound": result["cost_upper_bound"],
+                "cost_upper_change_ratio": result["cost_upper_change_ratio"],
+                "proxy_cost_feasible": result["proxy_cost_feasible"],
+                "fallback_to_mst": result["fallback_to_mst"],
                 "partition": result["final_partition"],
             })
         validation_candidates[instance_id] = candidates

@@ -55,6 +55,30 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--max-group-ratio", type=float, default=1.75)
     parser.add_argument("--complexity-growth-limit", type=float, default=1.15)
     parser.add_argument("--cost-limit", type=float, default=0.10)
+    parser.add_argument(
+        "--cost-bound-mode",
+        choices=("ensemble_ucb", "risk_p90", "max_ucb_p90"),
+        default="max_ucb_p90",
+        help="上界或混合约束使用的成本风险边界。",
+    )
+    parser.add_argument(
+        "--proxy-cost-limit",
+        type=float,
+        default=0.07,
+        help="上界或混合约束的代理成本安全线；真实硬约束仍为10%%。",
+    )
+    parser.add_argument(
+        "--cost-feasibility-mode",
+        choices=("bound", "probability", "hybrid"),
+        default="bound",
+        help="候选筛选使用成本上界、10%%可行概率或两者交集。",
+    )
+    parser.add_argument(
+        "--min-cost-feasible-probability",
+        type=float,
+        default=0.70,
+        help="概率或混合模式要求的最低10%%成本可行概率。",
+    )
     return parser.parse_args()
 
 
@@ -172,6 +196,16 @@ def main() -> int:
         max_group_ratio=arguments.max_group_ratio,
         complexity_growth_limit=arguments.complexity_growth_limit,
         cost_limit=arguments.cost_limit,
+        objective_mode="time_only",
+        # 搜索层必须先执行预算裁剪再评价可行性，不能让环境预查询动作并突破预算。
+        constraint_mode="penalty",
+        cost_uncertainty_kappa=arguments.uncertainty_kappa,
+        cost_bound_mode=arguments.cost_bound_mode,
+        proxy_cost_limit=arguments.proxy_cost_limit,
+        cost_feasibility_mode=arguments.cost_feasibility_mode,
+        min_cost_feasible_probability=(
+            arguments.min_cost_feasible_probability
+        ),
     )
     instance_reports: dict[str, dict[str, Any]] = {}
     for instance_offset, instance_id in enumerate(arguments.instance_id):

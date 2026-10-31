@@ -31,27 +31,35 @@ def _conservative_metrics(
     uncertainty_kappa: float,
     baseline: bool = False,
 ) -> dict[str, float | bool]:
-    """输入代理输出，计算时间、成本均值、成本上界和硬约束可行性。"""
+    """输入代理输出，按环境配置计算时间、成本风险和硬约束可行性。"""
     prediction = output["prediction"]
     final_cost = float(prediction["final_cost"])
-    uncertainty = float(
-        output["uncertainty"]["numeric"].get("final_cost", 0.0)
-    )
     denominator = max(abs(environment.baseline_cost), 1e-6)
     mean_change = (final_cost - environment.baseline_cost) / denominator
-    ucb_change = (
-        final_cost + uncertainty_kappa * max(uncertainty, 0.0)
-        - environment.baseline_cost
-    ) / denominator
-    # 新版风险模型直接预测成本变化P90；与集成UCB取更保守者。
-    if "cost_change_p90" in prediction:
-        ucb_change = max(ucb_change, float(prediction["cost_change_p90"]))
-    feasible = baseline or ucb_change <= environment.config.cost_limit
+    components = environment.score_components(output)
+    upper_change = float(components["cost_upper_change_ratio"])
+    feasible_probability = float(components["cost_feasible_probability"])
+    proxy_cost_limit = float(components["proxy_cost_limit"])
+    bound_violation = max(0.0, upper_change - proxy_cost_limit)
+    probability_violation = max(
+        0.0,
+        environment.config.min_cost_feasible_probability
+        - feasible_probability,
+    )
+    if environment.config.cost_feasibility_mode == "probability":
+        constraint_violation = probability_violation
+    elif environment.config.cost_feasibility_mode == "hybrid":
+        constraint_violation = max(bound_violation, probability_violation)
+    else:
+        constraint_violation = bound_violation
+    feasible = baseline or bool(components["cost_feasible"])
     return {
         "predicted_time": max(float(prediction["downstream_total_seconds"]), 0.0),
         "mean_cost_change": mean_change,
-        "cost_ucb_change": ucb_change,
-        "constraint_violation": max(0.0, ucb_change - environment.config.cost_limit),
+        # 保留旧字段名，保证现有报告和真实复核连接器能够继续读取。
+        "cost_ucb_change": upper_change,
+        "cost_feasible_probability": feasible_probability,
+        "constraint_violation": constraint_violation,
         "feasible": bool(feasible),
     }
 

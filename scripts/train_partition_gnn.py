@@ -92,7 +92,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--cost-risk-heads",
         action="store_true",
-        help="启用0/5/7/10%成本可行分类头以及成本P50/P90分位数头。",
+        help="启用0/5/7/10%%成本可行分类头以及成本P50/P90分位数头。",
     )
     parser.add_argument(
         "--warm-start-checkpoint",

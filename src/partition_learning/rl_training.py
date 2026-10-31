@@ -14,7 +14,7 @@ from .rl_policy import PartitionActorCritic, TrajectoryStep
 
 @dataclass(frozen=True)
 class RolloutResult:
-    """保存一条完整轨迹、总奖励、动作记录和最终代理结果。"""
+    """保存轨迹、奖励及成本硬约束后的最终部署候选。"""
 
     steps: list[TrajectoryStep]
     total_reward: float
@@ -25,6 +25,14 @@ class RolloutResult:
     final_prediction: dict[str, float]
     final_uncertainty: dict[str, float]
     moved_customers: int
+    cost_upper_bound: float
+    cost_upper_change_ratio: float
+    proxy_cost_feasible: bool
+    visited_candidate_count: int
+    feasible_visited_count: int
+    fallback_to_mst: bool
+    hard_mask_checked_count: int
+    hard_mask_rejected_count: int
 
 
 def _compact_output(output: dict[str, Any]) -> tuple[dict[str, float], dict[str, float]]:
@@ -68,24 +76,45 @@ def _result(
     initial_score: float,
     trace: list[dict[str, Any]],
 ) -> RolloutResult:
-    """把环境终态转换成可序列化且不包含逐成员大数组的轨迹结果。"""
-    assert environment.current_prediction is not None
-    prediction, uncertainty = _compact_output(
-        environment.current_prediction
+    """从整条轨迹选择最快可行候选，并转换成可序列化结果。"""
+    selected_partition, selected_output, components, fallback = (
+        environment.best_feasible_visited()
     )
+    prediction, uncertainty = _compact_output(
+        selected_output
+    )
+    baseline_key = tuple(
+        tuple(environment.baseline[depot])
+        for depot in environment.depots
+    )
+    feasible_count = 0
+    for key, (_, output) in environment.visited_candidates.items():
+        candidate_components = environment.score_components(output)
+        if key == baseline_key or bool(candidate_components["cost_feasible"]):
+            feasible_count += 1
     return RolloutResult(
         steps=steps,
         total_reward=float(total_reward),
         initial_score=float(initial_score),
-        final_score=float(environment.current_score),
+        final_score=float(components["total"]),
         trace=trace,
-        final_partition=environment.current,
+        final_partition=selected_partition,
         final_prediction=prediction,
         final_uncertainty=uncertainty,
         moved_customers=moved_customer_count(
             environment.baseline,
-            environment.current,
+            selected_partition,
         ),
+        cost_upper_bound=float(components["cost_upper_bound"]),
+        cost_upper_change_ratio=float(components["cost_upper_change_ratio"]),
+        proxy_cost_feasible=bool(
+            fallback or components["cost_feasible"]
+        ),
+        visited_candidate_count=len(environment.visited_candidates),
+        feasible_visited_count=feasible_count,
+        fallback_to_mst=bool(fallback),
+        hard_mask_checked_count=environment.hard_mask_total_count,
+        hard_mask_rejected_count=environment.hard_mask_rejected_count,
     )
 
 
@@ -133,6 +162,12 @@ def policy_rollout(
             "reward": float(reward),
             "score": float(info["score"]),
             "entropy": float(entropy),
+            "cost_upper_change_ratio": float(
+                info["score_components"]["cost_upper_change_ratio"]
+            ),
+            "proxy_cost_feasible": bool(
+                info["score_components"]["cost_feasible"]
+            ),
         })
         total_reward += reward
         state = next_state
@@ -180,6 +215,12 @@ def greedy_rollout(
             "description": action.description,
             "reward": float(reward),
             "score": float(info["score"]),
+            "cost_upper_change_ratio": float(
+                info["score_components"]["cost_upper_change_ratio"]
+            ),
+            "proxy_cost_feasible": bool(
+                info["score_components"]["cost_feasible"]
+            ),
         })
         total_reward += reward
     return _result(
@@ -213,6 +254,12 @@ def random_rollout(
             "description": action.description,
             "reward": float(reward),
             "score": float(info["score"]),
+            "cost_upper_change_ratio": float(
+                info["score_components"]["cost_upper_change_ratio"]
+            ),
+            "proxy_cost_feasible": bool(
+                info["score_components"]["cost_feasible"]
+            ),
         })
         total_reward += reward
     return _result(
@@ -236,6 +283,14 @@ def rollout_to_dict(result: RolloutResult) -> dict[str, Any]:
         "trace": result.trace,
         "final_prediction": result.final_prediction,
         "final_uncertainty": result.final_uncertainty,
+        "cost_upper_bound": result.cost_upper_bound,
+        "cost_upper_change_ratio": result.cost_upper_change_ratio,
+        "proxy_cost_feasible": result.proxy_cost_feasible,
+        "visited_candidate_count": result.visited_candidate_count,
+        "feasible_visited_count": result.feasible_visited_count,
+        "fallback_to_mst": result.fallback_to_mst,
+        "hard_mask_checked_count": result.hard_mask_checked_count,
+        "hard_mask_rejected_count": result.hard_mask_rejected_count,
         "final_partition": {
             str(depot): list(customers)
             for depot, customers in result.final_partition.items()

@@ -51,7 +51,7 @@ ACTION_FEATURE_NAMES = (
 
 @dataclass(frozen=True)
 class SurrogateRewardConfig:
-    """保存代理奖励、动作数量和信赖域约束。"""
+    """保存代理目标、成本约束、动作数量和信赖域参数。"""
 
     max_steps: int = 8
     max_actions: int = 24
@@ -64,6 +64,13 @@ class SurrogateRewardConfig:
     p90_weight: float = 0.05
     timeout_weight: float = 0.25
     step_penalty: float = 0.002
+    objective_mode: str = "risk_adjusted"
+    constraint_mode: str = "penalty"
+    cost_uncertainty_kappa: float = 1.0
+    cost_bound_mode: str = "ensemble_ucb"
+    proxy_cost_limit: float | None = None
+    cost_feasibility_mode: str = "bound"
+    min_cost_feasible_probability: float = 0.50
     source_group_count: int = 3
     customers_per_source: int = 6
     targets_per_customer: int = 2
@@ -202,6 +209,13 @@ class SurrogatePartitionEnvironment:
         self.baseline_cost = 1.0
         self.step_index = 0
         self.visited_partition_keys: set[tuple[tuple[int, ...], ...]] = set()
+        # 逐轨迹保存已实际查询的划分与代理输出，最终部署选择不局限于终止状态。
+        self.visited_candidates: dict[
+            tuple[tuple[int, ...], ...],
+            tuple[Partition, dict[str, Any]],
+        ] = {}
+        self.hard_mask_total_count = 0
+        self.hard_mask_rejected_count = 0
 
     def _affinity(self, depot: int, customer: int) -> float:
         """返回仓库与客户之间的有向往返道路距离。"""
@@ -509,7 +523,7 @@ class SurrogatePartitionEnvironment:
         return generated
 
     def available_actions(self) -> list[PartitionRLAction]:
-        """返回停止动作及按启发式多样性筛选的有限局部动作集合。"""
+        """返回停止动作及通过信赖域和可选成本硬约束的局部动作。"""
         stop = PartitionRLAction(
             name="stop",
             kind="stop",
@@ -547,6 +561,8 @@ class SurrogatePartitionEnvironment:
             actions.append(action)
             if len(actions) >= self.config.max_actions:
                 break
+        if self.config.constraint_mode == "hard_mask":
+            return self.apply_cost_constraint(actions)
         return actions
 
     def _predict_many(
@@ -639,9 +655,72 @@ class SurrogatePartitionEnvironment:
         relative_cost_change = (
             float(prediction["final_cost"]) - self.baseline_cost
         ) / max(abs(self.baseline_cost), 1e-6)
+        final_cost_uncertainty = max(
+            float(numeric_uncertainty.get("final_cost", 0.0)),
+            0.0,
+        )
+        ensemble_cost_ucb = (
+            float(prediction["final_cost"])
+            + self.config.cost_uncertainty_kappa * final_cost_uncertainty
+        )
+        ensemble_cost_ucb_change_ratio = (
+            ensemble_cost_ucb - self.baseline_cost
+        ) / max(abs(self.baseline_cost), 1e-6)
+        risk_cost_p90_change_ratio = float(
+            prediction.get("cost_change_p90", float("nan"))
+        )
+        if self.config.cost_bound_mode == "risk_p90" and math.isfinite(
+            risk_cost_p90_change_ratio
+        ):
+            cost_upper_change_ratio = risk_cost_p90_change_ratio
+        elif self.config.cost_bound_mode == "max_ucb_p90" and math.isfinite(
+            risk_cost_p90_change_ratio
+        ):
+            cost_upper_change_ratio = max(
+                ensemble_cost_ucb_change_ratio,
+                risk_cost_p90_change_ratio,
+            )
+        else:
+            cost_upper_change_ratio = ensemble_cost_ucb_change_ratio
+        cost_upper_bound = self.baseline_cost * (
+            1.0 + cost_upper_change_ratio
+        )
+        proxy_cost_limit = (
+            self.config.cost_limit
+            if self.config.proxy_cost_limit is None
+            else self.config.proxy_cost_limit
+        )
+        cost_feasible_probability = float(
+            prediction.get(
+                "cost_feasible_probability_10pct",
+                prediction.get("cost_feasible_probability", 0.0),
+            )
+        )
+        bound_cost_feasible = cost_upper_change_ratio <= proxy_cost_limit
+        probability_cost_feasible = (
+            cost_feasible_probability
+            >= self.config.min_cost_feasible_probability
+        )
+        if self.config.cost_feasibility_mode == "probability":
+            cost_feasible = probability_cost_feasible
+        elif self.config.cost_feasibility_mode == "hybrid":
+            cost_feasible = bound_cost_feasible and probability_cost_feasible
+        else:
+            cost_feasible = bound_cost_feasible
+        # 旧的penalty模式沿用成本均值；hard_mask模式才使用风险上界。
+        constrained_cost_change = (
+            cost_upper_change_ratio
+            if self.config.constraint_mode == "hard_mask"
+            else relative_cost_change
+        )
+        violation_limit = (
+            proxy_cost_limit
+            if self.config.constraint_mode == "hard_mask"
+            else self.config.cost_limit
+        )
         cost_violation = max(
             0.0,
-            relative_cost_change - self.config.cost_limit,
+            constrained_cost_change - violation_limit,
         )
         timeout_probability = float(prediction["right_censored_probability"])
         denominator = max(self.baseline_time, 1e-6)
@@ -656,12 +735,75 @@ class SurrogatePartitionEnvironment:
             / denominator,
             "timeout": self.config.timeout_weight * timeout_probability,
             "relative_cost_change": relative_cost_change,
+            "ensemble_cost_ucb": ensemble_cost_ucb,
+            "ensemble_cost_ucb_change_ratio": (
+                ensemble_cost_ucb_change_ratio
+            ),
+            "risk_cost_p90_change_ratio": risk_cost_p90_change_ratio,
+            "cost_upper_bound": cost_upper_bound,
+            "cost_upper_change_ratio": cost_upper_change_ratio,
+            "proxy_cost_limit": proxy_cost_limit,
+            "cost_feasible_probability": cost_feasible_probability,
+            "bound_cost_feasible": float(bound_cost_feasible),
+            "probability_cost_feasible": float(probability_cost_feasible),
+            "cost_feasible": float(cost_feasible),
         }
-        components["total"] = sum(
-            components[name]
-            for name in ("time", "cost", "uncertainty", "p90", "timeout")
-        )
+        if self.config.objective_mode == "time_only":
+            components["total"] = components["time"]
+        else:
+            components["total"] = sum(
+                components[name]
+                for name in ("time", "cost", "uncertainty", "p90", "timeout")
+            )
         return components
+
+    def apply_cost_constraint(
+        self,
+        actions: list[PartitionRLAction],
+    ) -> list[PartitionRLAction]:
+        """
+        输入含停止动作的候选列表，输出满足成本上界硬约束的动作。
+
+        停止动作始终保留，保证策略不会因代理过度保守而无动作可选；其余动作使用
+        ``预测成本 + kappa × 集成标准差`` 与 MST 预测成本比较。
+        """
+        if not actions:
+            return []
+        outputs = self._predict_many(actions)
+        retained = [actions[0]]
+        for action, output in zip(actions[1:], outputs[1:]):
+            components = self.score_components(output)
+            self.hard_mask_total_count += 1
+            if bool(components["cost_feasible"]):
+                retained.append(action)
+            else:
+                self.hard_mask_rejected_count += 1
+        return retained
+
+    def best_feasible_visited(
+        self,
+    ) -> tuple[Partition, dict[str, Any], dict[str, float], bool]:
+        """
+        从当前轨迹访问过的划分中返回预测时间最短的成本可行划分。
+
+        输出依次为划分、代理输出、评分分量和是否回退到MST。MST被视为真实可行的
+        安全基线，不因自身预测不确定性被排除。
+        """
+        baseline_key = partition_key(self.baseline, self.depots)
+        feasible: list[
+            tuple[Partition, dict[str, Any], dict[str, float]]
+        ] = []
+        for key, (partition, output) in self.visited_candidates.items():
+            components = self.score_components(output)
+            if key == baseline_key or bool(components["cost_feasible"]):
+                feasible.append((partition, output, components))
+        if not feasible:
+            baseline_output = self.prediction_cache[baseline_key]
+            baseline_components = self.score_components(baseline_output)
+            return self.baseline, baseline_output, baseline_components, True
+        selected = min(feasible, key=lambda item: item[2]["time"])
+        selected_key = partition_key(selected[0], self.depots)
+        return (*selected, selected_key == baseline_key)
 
     def reset(self) -> tuple[np.ndarray, list[PartitionRLAction]]:
         """重置到 MST 基线并返回初始状态和合法动作。"""
@@ -670,6 +812,9 @@ class SurrogatePartitionEnvironment:
         self.visited_partition_keys = {
             partition_key(self.baseline, self.depots)
         }
+        self.visited_candidates = {}
+        self.hard_mask_total_count = 0
+        self.hard_mask_rejected_count = 0
         baseline_action = PartitionRLAction(
             "baseline",
             "stay",
@@ -692,6 +837,9 @@ class SurrogatePartitionEnvironment:
         self.current_score = self.score_components(
             self.current_prediction
         )["total"]
+        self.visited_candidates[
+            partition_key(self.baseline, self.depots)
+        ] = (self.baseline, self.current_prediction)
         return self.state_features(), self.available_actions()
 
     def evaluate_actions(
@@ -733,6 +881,9 @@ class SurrogatePartitionEnvironment:
         )
         self.current_prediction = output
         self.current_score = components["total"]
+        self.visited_candidates[
+            partition_key(self.current, self.depots)
+        ] = (self.current, output)
         self.step_index += 1
         done = self.step_index >= self.config.max_steps
         return self.state_features(), float(reward), done, {

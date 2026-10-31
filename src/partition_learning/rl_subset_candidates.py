@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
+import math
 from typing import Any, Iterable
 
 from .candidates import Partition, canonical_partition, partition_key
@@ -162,6 +163,14 @@ def attach_surrogate_analysis(
         cost_ucb = predicted_cost + float(kappa) * cost_uncertainty
         predicted_cost_change = (predicted_cost - baseline_cost) / baseline_cost
         cost_ucb_change = (cost_ucb - baseline_cost) / baseline_cost
+        risk_cost_p90_change = float(
+            prediction.get("cost_change_p90", float("nan"))
+        )
+        conservative_cost_change = (
+            max(cost_ucb_change, risk_cost_p90_change)
+            if math.isfinite(risk_cost_p90_change)
+            else cost_ucb_change
+        )
         complexity = estimate_partition_complexity(row["partition"], boundary_sizes)
         analyzed.append({
             **row,
@@ -173,12 +182,22 @@ def attach_surrogate_analysis(
             "predicted_cost_change_ratio_vs_mst": predicted_cost_change,
             "cost_ucb": cost_ucb,
             "cost_ucb_change_ratio_vs_mst": cost_ucb_change,
+            "risk_cost_p90_change_ratio_vs_mst": risk_cost_p90_change,
+            "conservative_cost_change_ratio_vs_mst": (
+                conservative_cost_change
+            ),
             "mean_cost_feasible": {
                 f"{int(round(limit * 100))}pct": predicted_cost_change <= limit
                 for limit in thresholds
             },
             "ucb_cost_feasible": {
                 f"{int(round(limit * 100))}pct": cost_ucb_change <= limit
+                for limit in thresholds
+            },
+            "conservative_cost_feasible": {
+                f"{int(round(limit * 100))}pct": (
+                    conservative_cost_change <= limit
+                )
                 for limit in thresholds
             },
             "set_tsp_complexity": {
@@ -202,8 +221,8 @@ def select_true_validation_candidates(
     """
     从未真实求解的子集中选择固定预算候选。
 
-    优先级依次为10%成本UCB可行、5%/7%/10%点预测可行，最后按成本越界幅度
-    和预测时间补齐；同一候选只选择一次。
+    优先按5%/7%/10%保守成本边界各保留最快候选，再按点预测边界和越界幅度
+    补齐。保守边界取成本集成UCB与风险P90的较大值；同一候选只选择一次。
     """
     pool = [row for row in analyzed_rows if not row["already_true_validated"]]
     selected: list[dict[str, Any]] = []
@@ -223,10 +242,14 @@ def select_true_validation_candidates(
             selected.append({**row, "selection_reason": reason})
             selected_names.add(row["name"])
 
-    add_rows(
-        [row for row in pool if row["ucb_cost_feasible"]["10pct"]],
-        "ucb_cost_feasible_10pct",
-    )
+    for threshold in ("5pct", "7pct", "10pct"):
+        add_rows(
+            [
+                row for row in pool
+                if row["conservative_cost_feasible"][threshold]
+            ],
+            f"conservative_cost_feasible_{threshold}",
+        )
     for threshold in ("5pct", "7pct", "10pct"):
         add_rows(
             [row for row in pool if row["mean_cost_feasible"][threshold]],
@@ -235,7 +258,10 @@ def select_true_validation_candidates(
     remaining = sorted(
         pool,
         key=lambda row: (
-            max(0.0, row["cost_ucb_change_ratio_vs_mst"] - 0.10),
+            max(
+                0.0,
+                row["conservative_cost_change_ratio_vs_mst"] - 0.10,
+            ),
             max(0.0, row["predicted_cost_change_ratio_vs_mst"] - 0.10),
             row["surrogate_prediction"]["downstream_total_seconds"],
             row["name"],
@@ -271,6 +297,12 @@ def serialize_candidate(row: dict[str, Any]) -> dict[str, Any]:
             "cost_ucb": row["cost_ucb"],
             "cost_ucb_change_ratio_vs_mst": row[
                 "cost_ucb_change_ratio_vs_mst"
+            ],
+            "risk_cost_p90_change_ratio_vs_mst": row[
+                "risk_cost_p90_change_ratio_vs_mst"
+            ],
+            "conservative_cost_change_ratio_vs_mst": row[
+                "conservative_cost_change_ratio_vs_mst"
             ],
             "selection_reason": row.get("selection_reason"),
             "set_tsp_complexity": row["set_tsp_complexity"],
