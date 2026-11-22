@@ -90,6 +90,7 @@ def analyze_report(report: dict) -> dict:
         },
         'ordinary_test_prediction': test_metrics,
         'search_decision': {
+            'max_access_ratio': search.get('max_access_ratio'),
             'generated_candidate_count': search['candidate_count'],
             'exact_candidate_count': validation['evaluated_candidate_count'],
             'baseline_true_cost': current_baseline,
@@ -171,6 +172,8 @@ def render_markdown(analysis: dict) -> str:
         f"| 实例内 Spearman | {number(test['within_instance_spearman'])} |",
         '',
         '## 搜索与真实复核',
+        '',
+        f"- 可达性信任域：{number(decision['max_access_ratio'], 2)}×最佳往返下界",
         '',
         '| 指标 | 数值 |',
         '|---|---:|',

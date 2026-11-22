@@ -54,6 +54,10 @@ mapping, evaluation protocol, and diagnosis criteria.
   --top-k 3
 ```
 
+Use `--max-access-ratio 2.0` for the optional access-cost trust region after an
+unconstrained run exposes surrogate exploitation. The final objective remains
+delivery cost only, and omitting the option reproduces unconstrained search.
+
 Use `--history-dir` to select another directory containing result NPZ files.
 The run writes `graph_cost_surrogate.pt`, `experiment_report.json`, and a
 lightweight `run_state.json` for low-frequency status checks.
@@ -73,6 +77,7 @@ Run the independent pilot checks with:
 ```powershell
 & "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest `
   tests.test_gancp_cost_surrogate_pilot `
+  tests.test_gancp_access_trust_region `
   tests.test_gancp_surrogate_invariants `
   tests.test_gancp_run_state_io `
   tests.test_gancp_status_monitor `

@@ -159,6 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--generations', type=int, default=25)
     parser.add_argument('--mutation-rate', type=float, default=0.05)
     parser.add_argument('--diversity-weight', type=float, default=0.05)
+    parser.add_argument('--max-access-ratio', type=float, default=None)
     parser.add_argument('--top-k', type=int, default=3)
     parser.add_argument('--set-tsp-time-limit', type=float, default=120.0)
     parser.add_argument('--train-only', action='store_true')
@@ -226,6 +227,7 @@ def main(argv=None) -> dict:
         test_samples,
         batch_size=max(args.batch_size, 32),
         device=args.device,
+        max_access_ratio=args.max_access_ratio,
     )
     test_metrics = regression_metrics(test_samples, test_predictions)
     save_surrogate_checkpoint(checkpoint_path, model, training_report, split)
@@ -317,6 +319,7 @@ def main(argv=None) -> dict:
             'customer_count': len(search_instance.cities),
             'historical_baseline_cost': search_instance.baseline_cost,
             'candidate_count': len(candidates),
+            'max_access_ratio': args.max_access_ratio,
             'history': search_history,
         },
         'exact_validation': exact_validation,

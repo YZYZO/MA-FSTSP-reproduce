@@ -118,6 +118,19 @@ python plot.py
   --top-k 3
 ```
 
+首轮无约束搜索若出现代理误差利用，可在保持最终成本为唯一目标的前提下启用可达性信任域：
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\run_gancp_cost_surrogate_pilot.py `
+  --customer-sizes 50 100 150 `
+  --search-customer-count 50 `
+  --top-k 3 `
+  --max-access-ratio 2.0
+```
+
+该参数只限制客户可迁移到“往返卡车/无人机可达下界不超过最佳仓库 2 倍”的仓库，
+并始终保留 MST 原分配；它不把距离加入优化目标。省略该参数即可复现无约束模式。
+
 主要输出为：
 
 - `graph_cost_surrogate.pt`：带模型结构、权重和实例级数据切分的检查点；
@@ -149,6 +162,7 @@ Top-K 真实复核的选择质量，以及历史标签与当前求解器的成�
 ```powershell
 & "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest `
   tests.test_gancp_cost_surrogate_pilot `
+  tests.test_gancp_access_trust_region `
   tests.test_gancp_surrogate_invariants `
   tests.test_gancp_run_state_io `
   tests.test_gancp_status_monitor `

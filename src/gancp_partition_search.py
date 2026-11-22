@@ -36,6 +36,38 @@ class PartitionCandidate:
     source: str
 
 
+def build_access_trust_region(
+    instance: HistoricalInstance,
+    distance,
+    max_access_ratio: float,
+) -> tuple[tuple[int, ...], ...]:
+    """
+    为每个客户构造代理搜索允许使用的仓库集合。
+
+    输入：历史实例、卡车/无人机全对距离和相对最佳可达成本倍数。
+    输出：与客户顺序对齐的允许仓库下标元组。
+    逻辑：以卡车或无人机往返成本的较小值作为可达下界，保留不超过最佳值指定倍数的仓库；
+    原 MST 仓库始终保留，保证基线可行且不改变最终成本目标。
+    """
+
+    allowed_depots = []
+    for customer_index, city in enumerate(instance.cities):
+        access_costs = []
+        for depot in instance.depots:
+            truck_roundtrip = distance['truck'][depot][city] + distance['truck'][city][depot]
+            drone_roundtrip = 2.0 * distance['drone'][depot][city]
+            access_costs.append(min(truck_roundtrip, drone_roundtrip))
+        best_access = min(access_costs)
+        allowed = {
+            depot_index
+            for depot_index, access_cost in enumerate(access_costs)
+            if access_cost <= best_access * max_access_ratio + 1e-9
+        }
+        allowed.add(int(instance.baseline_assignment[customer_index]))
+        allowed_depots.append(tuple(sorted(allowed)))
+    return tuple(allowed_depots)
+
+
 class SurrogatePartitionEvaluator:
     """
     用组成本图模型批量评价完整客户分区。
@@ -53,12 +85,23 @@ class SurrogatePartitionEvaluator:
         *,
         batch_size: int = 64,
         device: str = 'cpu',
+        max_access_ratio: float | None = None,
     ):
         self.model = model
         self.feature_builder = feature_builder.with_boundary_sizes(instance.boundary_sizes)
         self.instance = instance
         self.batch_size = batch_size
         self.device = device
+        self.max_access_ratio = max_access_ratio
+        self.allowed_depots = (
+            None
+            if max_access_ratio is None
+            else build_access_trust_region(
+                instance,
+                feature_builder.distance,
+                max_access_ratio,
+            )
+        )
 
     def build_group_graphs(self, assignment: Sequence[int]):
         """
@@ -143,6 +186,7 @@ def _mutation(
     depot_count: int,
     rng: np.random.Generator,
     mutation_rate: float,
+    allowed_depots: Sequence[Sequence[int]] | None = None,
 ) -> np.ndarray:
     """
     对客户分区执行 relocate 与 swap 混合变异。
@@ -157,12 +201,25 @@ def _mutation(
     selected = rng.choice(len(child), size=min(mutation_count, len(child)), replace=False)
     for customer_index in np.atleast_1d(selected):
         current = int(child[customer_index])
-        choices = [depot for depot in range(depot_count) if depot != current]
-        child[customer_index] = int(rng.choice(choices))
+        available = (
+            range(depot_count)
+            if allowed_depots is None
+            else allowed_depots[int(customer_index)]
+        )
+        choices = [depot for depot in available if depot != current]
+        if choices:
+            child[customer_index] = int(rng.choice(choices))
 
     if len(child) >= 2 and rng.random() < 0.5:
         first, second = rng.choice(len(child), size=2, replace=False)
-        if child[first] != child[second]:
+        swap_is_allowed = (
+            allowed_depots is None
+            or (
+                int(child[second]) in allowed_depots[int(first)]
+                and int(child[first]) in allowed_depots[int(second)]
+            )
+        )
+        if child[first] != child[second] and swap_is_allowed:
             child[first], child[second] = child[second], child[first]
     return child
 
@@ -202,21 +259,58 @@ def run_gancp_partition_search(
     rng = np.random.default_rng(seed)
     baseline = np.asarray(baseline_assignment, dtype=np.int64)
     depot_count = len(evaluator.instance.depots)
+    allowed_depots = getattr(evaluator, 'allowed_depots', None)
 
     population = [baseline.copy()]
-    while len(population) < population_size:
-        if len(population) < max(4, population_size // 2):
-            population.append(_mutation(baseline, depot_count, rng, mutation_rate))
+    initialization_attempts = 0
+    max_fill_attempts = max(50, population_size * 50)
+    while len(population) < population_size and initialization_attempts < max_fill_attempts:
+        if initialization_attempts < max(4, population_size // 2):
+            population.append(_mutation(
+                baseline,
+                depot_count,
+                rng,
+                mutation_rate,
+                allowed_depots,
+            ))
         else:
-            population.append(rng.integers(0, depot_count, size=len(baseline), dtype=np.int64))
-    population = _unique_population(population)
+            if allowed_depots is None:
+                random_assignment = rng.integers(
+                    0,
+                    depot_count,
+                    size=len(baseline),
+                    dtype=np.int64,
+                )
+            else:
+                random_assignment = np.asarray(
+                    [rng.choice(options) for options in allowed_depots],
+                    dtype=np.int64,
+                )
+            population.append(random_assignment)
+        population = _unique_population(population)
+        initialization_attempts += 1
 
     archive: dict[bytes, PartitionCandidate] = {}
     history = []
     for generation in range(generations):
-        while len(population) < population_size:
-            population.append(_mutation(baseline, depot_count, rng, mutation_rate))
+        fill_attempts = 0
+        while len(population) < population_size and fill_attempts < max_fill_attempts:
+            if allowed_depots is None:
+                new_assignment = _mutation(
+                    baseline,
+                    depot_count,
+                    rng,
+                    mutation_rate,
+                    allowed_depots,
+                )
+            else:
+                new_assignment = np.asarray(
+                    [rng.choice(options) for options in allowed_depots],
+                    dtype=np.int64,
+                )
+            population.append(new_assignment)
             population = _unique_population(population)
+            fill_attempts += 1
         population_matrix = np.stack(population[:population_size])
         predicted_costs = evaluator.predict_many(population_matrix)
         diversity = _population_diversity(population_matrix)
@@ -243,7 +337,14 @@ def run_gancp_partition_search(
             if previous is None or candidate.predicted_cost < previous.predicted_cost:
                 archive[key] = candidate
 
-        elites = [population_matrix[index].copy() for index in order[:elite_count]]
+        # 极小信任域可能只有一个可行分区，此时没有可用于交叉的两个父代。
+        if len(population_matrix) < 2:
+            break
+
+        elites = [
+            population_matrix[index].copy()
+            for index in order[:min(elite_count, len(population_matrix))]
+        ]
         next_population = list(elites)
         while len(next_population) < population_size:
             # 二元锦标赛选择两个父代，随后执行均匀交叉。
@@ -258,7 +359,13 @@ def run_gancp_partition_search(
             if rng.random() < 0.3:
                 targeted = rng.choice(len(child), size=max(1, len(child) // 10), replace=False)
                 child[targeted] = population_matrix[order[0]][targeted]
-            child = _mutation(child, depot_count, rng, mutation_rate)
+            child = _mutation(
+                child,
+                depot_count,
+                rng,
+                mutation_rate,
+                allowed_depots,
+            )
             next_population.append(child)
         population = _unique_population(next_population)
 
