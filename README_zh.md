@@ -137,7 +137,9 @@ Top-K 真实复核的选择质量，以及历史标签与当前求解器的成�
 
 ```powershell
 & "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest `
-  tests.test_gancp_cost_surrogate_pilot tests.test_gancp_pilot_analysis -v
+  tests.test_gancp_cost_surrogate_pilot `
+  tests.test_gancp_surrogate_invariants `
+  tests.test_gancp_pilot_analysis -v
 ```
 
 当前脚本已经做了兼容处理：

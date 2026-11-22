@@ -63,6 +63,15 @@ After completion, generate the compact JSON and Chinese Markdown diagnosis with:
   results\gancp_cost_surrogate_pilot\261123-night\experiment_report.json
 ```
 
+Run the independent pilot checks with:
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest `
+  tests.test_gancp_cost_surrogate_pilot `
+  tests.test_gancp_surrogate_invariants `
+  tests.test_gancp_pilot_analysis -v
+```
+
 To visualize the latest saved 1K/11K solution batch without re-running the optimizer:
 
 ```powershell
