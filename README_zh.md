@@ -106,6 +106,7 @@ python plot.py
 `scripts/run_gancp_cost_surrogate_pilot.py` 在同一张 Manhattan 1K 路网上训练组级图成本代理，
 用遗传搜索产生客户—仓库分区，并对代理排名最靠前的候选运行原始 Set-TSP 和多无人机 DP 真实复核。
 优化目标仅为最终配送成本；求解时间只记录为实验资源消耗。
+方法映射、评价协议与缺陷判据见 [`docs/gancp_phase23_pilot.md`](docs/gancp_phase23_pilot.md)。
 
 默认读取 `results/服务器运行结果下载/260826_55k_master_results/manhattan/data/` 中
 50、100、150 客户的历史 NPZ。也可以用 `--history-dir` 指定包含同格式结果的目录：
