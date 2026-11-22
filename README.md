@@ -65,6 +65,9 @@ After completion, generate the compact JSON and Chinese Markdown diagnosis with:
   results\gancp_cost_surrogate_pilot\261123-night\experiment_report.json
 ```
 
+`scripts/capture_gancp_run_status.py` can perform a single delayed process and
+state-file check without polling during the waiting interval.
+
 Run the independent pilot checks with:
 
 ```powershell
@@ -72,6 +75,7 @@ Run the independent pilot checks with:
   tests.test_gancp_cost_surrogate_pilot `
   tests.test_gancp_surrogate_invariants `
   tests.test_gancp_run_state_io `
+  tests.test_gancp_status_monitor `
   tests.test_gancp_pilot_analysis -v
 ```
 

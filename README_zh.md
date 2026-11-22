@@ -134,6 +134,16 @@ python plot.py
 该命令额外写出 `experiment_analysis.json` 和 `experiment_analysis.md`，分别汇总普通测试集预测、
 Top-K 真实复核的选择质量，以及历史标签与当前求解器的成本漂移。
 
+需要严格低频检查长实验时，可用一次性定时采集器；它等待到指定时刻后只检查一次：
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\capture_gancp_run_status.py `
+  --process-id 22788 `
+  --state-path results\gancp_cost_surrogate_pilot\261123-night\run_state.json `
+  --snapshot-path results\gancp_cost_surrogate_pilot\261123-night\status-0154.json `
+  --check-at 2026-11-23T01:54:00
+```
+
 独立测试命令：
 
 ```powershell
@@ -141,6 +151,7 @@ Top-K 真实复核的选择质量，以及历史标签与当前求解器的成�
   tests.test_gancp_cost_surrogate_pilot `
   tests.test_gancp_surrogate_invariants `
   tests.test_gancp_run_state_io `
+  tests.test_gancp_status_monitor `
   tests.test_gancp_pilot_analysis -v
 ```
 
