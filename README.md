@@ -37,6 +37,25 @@ To generate all the figures in the paper, you can use
 python plot.py
 ```
 
+## GANCP-style Phase 2+3 cost-surrogate pilot
+
+The pilot trains a group-level graph cost predictor on Manhattan 1K results,
+uses genetic search to produce customer-to-depot partitions, and runs the
+original Set-TSP and multi-drone DP on the predicted Top-K candidates. The
+optimization objective is final delivery cost only; solver time is reported as
+a resource metric.
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\run_gancp_cost_surrogate_pilot.py `
+  --customer-sizes 50 100 150 `
+  --search-customer-count 50 `
+  --top-k 3
+```
+
+Use `--history-dir` to select another directory containing result NPZ files.
+The run writes `graph_cost_surrogate.pt`, `experiment_report.json`, and a
+lightweight `run_state.json` for low-frequency status checks.
+
 To visualize the latest saved 1K/11K solution batch without re-running the optimizer:
 
 ```powershell

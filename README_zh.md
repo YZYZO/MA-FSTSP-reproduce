@@ -101,6 +101,34 @@ python experiments.py
 python plot.py
 ```
 
+## GANCP 式 Phase 2+3 成本代理实验
+
+`scripts/run_gancp_cost_surrogate_pilot.py` 在同一张 Manhattan 1K 路网上训练组级图成本代理，
+用遗传搜索产生客户—仓库分区，并对代理排名最靠前的候选运行原始 Set-TSP 和多无人机 DP 真实复核。
+优化目标仅为最终配送成本；求解时间只记录为实验资源消耗。
+
+默认读取 `results/服务器运行结果下载/260826_55k_master_results/manhattan/data/` 中
+50、100、150 客户的历史 NPZ。也可以用 `--history-dir` 指定包含同格式结果的目录：
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\run_gancp_cost_surrogate_pilot.py `
+  --customer-sizes 50 100 150 `
+  --search-customer-count 50 `
+  --top-k 3
+```
+
+主要输出为：
+
+- `graph_cost_surrogate.pt`：带模型结构、权重和实例级数据切分的检查点；
+- `experiment_report.json`：测试集预测指标、逐代搜索记录和 Top-K 真实复核结果；
+- `run_state.json`：长实验当前阶段，便于低频检查运行状态。
+
+独立测试命令：
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest tests.test_gancp_cost_surrogate_pilot -v
+```
+
 当前脚本已经做了兼容处理：
 
 - 如果某些 `.npy` 结果文件不存在，对应图表会自动跳过，而不会报错退出。
