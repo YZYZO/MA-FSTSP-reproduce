@@ -46,6 +46,8 @@ optimization objective is final delivery cost only; solver time is reported as
 a resource metric.
 See [`docs/gancp_phase23_pilot.md`](docs/gancp_phase23_pilot.md) for the method
 mapping, evaluation protocol, and diagnosis criteria.
+See [`docs/gancp_phase23_pilot_results.md`](docs/gancp_phase23_pilot_results.md)
+for the formal unconstrained/trust-region comparison and limitations.
 
 ```powershell
 & "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\run_gancp_cost_surrogate_pilot.py `

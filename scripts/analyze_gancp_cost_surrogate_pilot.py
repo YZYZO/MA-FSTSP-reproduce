@@ -126,6 +126,12 @@ def render_markdown(analysis: dict) -> str:
     decision = analysis['search_decision']
     oracle = analysis['oracle_consistency']
     flags = analysis['diagnostic_flags']
+    trust_region = decision['max_access_ratio']
+    trust_region_text = (
+        '未启用'
+        if trust_region is None
+        else f'{trust_region:.2f}×最佳往返下界'
+    )
 
     def percent(value):
         """输入小数比例，输出保留两位小数的百分数字符串。"""
@@ -173,7 +179,7 @@ def render_markdown(analysis: dict) -> str:
         '',
         '## 搜索与真实复核',
         '',
-        f"- 可达性信任域：{number(decision['max_access_ratio'], 2)}×最佳往返下界",
+        f'- 可达性信任域：{trust_region_text}',
         '',
         '| 指标 | 数值 |',
         '|---|---:|',

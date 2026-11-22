@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+from ctypes import wintypes
 import json
 import os
 import time
@@ -19,13 +21,32 @@ def inspect_process(process_id: int) -> dict:
     逻辑：信号 0 只检查进程句柄，不会终止或改变目标进程。
     """
 
-    process_alive = True
     process_check_error = None
-    try:
-        os.kill(process_id, 0)
-    except OSError as error:
-        process_alive = False
-        process_check_error = str(error)
+    if os.name == 'nt':
+        # Windows 的 os.kill(pid, 0) 会返回参数错误；改用只读查询句柄判断进程是否存在。
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        process_query_limited_information = 0x1000
+        handle = kernel32.OpenProcess(
+            process_query_limited_information,
+            False,
+            process_id,
+        )
+        process_alive = bool(handle)
+        if handle:
+            kernel32.CloseHandle(handle)
+        else:
+            process_check_error = f'WinError {ctypes.get_last_error()}'
+    else:
+        process_alive = True
+        try:
+            os.kill(process_id, 0)
+        except OSError as error:
+            process_alive = False
+            process_check_error = str(error)
     return {
         'process_alive': process_alive,
         'process_check_error': process_check_error,

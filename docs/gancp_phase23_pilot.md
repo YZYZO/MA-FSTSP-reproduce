@@ -1,5 +1,7 @@
 # GANCP 式 Phase 2+3 成本代理试验设计
 
+正式试验结果与缺陷分析见 [`gancp_phase23_pilot_results.md`](gancp_phase23_pilot_results.md)。
+
 ## 研究目标
 
 在固定 Manhattan 1K 路网上，用成本代理辅助 MA-FSTSP 的客户—仓库分区搜索。
