@@ -56,6 +56,13 @@ Use `--history-dir` to select another directory containing result NPZ files.
 The run writes `graph_cost_surrogate.pt`, `experiment_report.json`, and a
 lightweight `run_state.json` for low-frequency status checks.
 
+After completion, generate the compact JSON and Chinese Markdown diagnosis with:
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\analyze_gancp_cost_surrogate_pilot.py `
+  results\gancp_cost_surrogate_pilot\261123-night\experiment_report.json
+```
+
 To visualize the latest saved 1K/11K solution batch without re-running the optimizer:
 
 ```powershell

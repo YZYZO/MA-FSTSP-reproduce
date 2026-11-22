@@ -123,10 +123,21 @@ python plot.py
 - `experiment_report.json`：测试集预测指标、逐代搜索记录和 Top-K 真实复核结果；
 - `run_state.json`：长实验当前阶段，便于低频检查运行状态。
 
+实验完成后生成紧凑诊断报告：
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\analyze_gancp_cost_surrogate_pilot.py `
+  results\gancp_cost_surrogate_pilot\261123-night\experiment_report.json
+```
+
+该命令额外写出 `experiment_analysis.json` 和 `experiment_analysis.md`，分别汇总普通测试集预测、
+Top-K 真实复核的选择质量，以及历史标签与当前求解器的成本漂移。
+
 独立测试命令：
 
 ```powershell
-& "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest tests.test_gancp_cost_surrogate_pilot -v
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest `
+  tests.test_gancp_cost_surrogate_pilot tests.test_gancp_pilot_analysis -v
 ```
 
 当前脚本已经做了兼容处理：
