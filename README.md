@@ -71,6 +71,7 @@ Run the independent pilot checks with:
 & "D:\Anaconda3\envs\MA-FSTSP\python.exe" -m unittest `
   tests.test_gancp_cost_surrogate_pilot `
   tests.test_gancp_surrogate_invariants `
+  tests.test_gancp_run_state_io `
   tests.test_gancp_pilot_analysis -v
 ```
 

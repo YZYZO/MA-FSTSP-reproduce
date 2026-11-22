@@ -83,8 +83,11 @@ def _write_json(path: Path, payload):
     """
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('w', encoding='utf-8') as handle:
+    # 先完整写入同目录临时文件，再替换目标，避免监测端读到半个 JSON。
+    temporary_path = path.with_name(f'.{path.name}.tmp')
+    with temporary_path.open('w', encoding='utf-8') as handle:
         json.dump(_jsonable(payload), handle, ensure_ascii=False, indent=2)
+    temporary_path.replace(path)
 
 
 def _discover_result_files(history_dir: Path, customer_sizes: Sequence[int]) -> list[Path]:
