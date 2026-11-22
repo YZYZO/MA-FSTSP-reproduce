@@ -131,6 +131,25 @@ def _select_search_instance(instances, test_ids, customer_count: int, explicit_i
     return candidates[0]
 
 
+def _build_partition_evaluator(model, feature_builder, instance, args):
+    """
+    根据命令行配置构造代理分区评价器。
+
+    输入：成本代理、特征构造器、搜索实例和已解析参数。
+    输出：携带批量、设备及可达性信任域配置的 `SurrogatePartitionEvaluator`。
+    逻辑：集中维护搜索专属参数，避免误传给普通测试集预测接口。
+    """
+
+    return SurrogatePartitionEvaluator(
+        model,
+        feature_builder,
+        instance,
+        batch_size=max(args.batch_size, 32),
+        device=args.device,
+        max_access_ratio=args.max_access_ratio,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """
     构造命令行参数解析器。
@@ -222,15 +241,20 @@ def main(argv=None) -> dict:
         seed=args.seed,
         device=args.device,
     )
+    # 训练完成立即保存检查点，避免后续评价或搜索失败时丢失已训练模型。
+    save_surrogate_checkpoint(checkpoint_path, model, training_report, split)
+    _write_json(state_path, {
+        'status': 'evaluating_surrogate',
+        'test_group_count': len(test_samples),
+        'checkpoint': checkpoint_path,
+    })
     test_predictions = predict_group_costs(
         model,
         test_samples,
         batch_size=max(args.batch_size, 32),
         device=args.device,
-        max_access_ratio=args.max_access_ratio,
     )
     test_metrics = regression_metrics(test_samples, test_predictions)
-    save_surrogate_checkpoint(checkpoint_path, model, training_report, split)
 
     report = {
         'objective': 'final_delivery_cost_only',
@@ -270,12 +294,11 @@ def main(argv=None) -> dict:
         'search_instance_id': search_instance.instance_id,
         'customer_count': len(search_instance.cities),
     })
-    evaluator = SurrogatePartitionEvaluator(
+    evaluator = _build_partition_evaluator(
         model,
         base_builder,
         search_instance,
-        batch_size=max(args.batch_size, 32),
-        device=args.device,
+        args,
     )
     candidates, search_history = run_gancp_partition_search(
         evaluator,
