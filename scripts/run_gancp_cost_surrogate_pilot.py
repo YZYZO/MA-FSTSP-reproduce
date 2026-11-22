@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from datetime import datetime
@@ -65,9 +66,11 @@ def _jsonable(value):
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
     if isinstance(value, np.ndarray):
-        return value.tolist()
+        return _jsonable(value.tolist())
     if isinstance(value, np.generic):
-        return value.item()
+        return _jsonable(value.item())
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, Path):
         return str(value)
     return value
@@ -86,7 +89,7 @@ def _write_json(path: Path, payload):
     # 先完整写入同目录临时文件，再替换目标，避免监测端读到半个 JSON。
     temporary_path = path.with_name(f'.{path.name}.tmp')
     with temporary_path.open('w', encoding='utf-8') as handle:
-        json.dump(_jsonable(payload), handle, ensure_ascii=False, indent=2)
+        json.dump(_jsonable(payload), handle, ensure_ascii=False, indent=2, allow_nan=False)
     temporary_path.replace(path)
 
 

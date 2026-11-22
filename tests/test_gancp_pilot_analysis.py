@@ -65,6 +65,52 @@ class TestGancpPilotAnalysis(unittest.TestCase):
         self.assertIn('存在搜索后排序误差', markdown)
         self.assertIn('漂移超过 5%', markdown)
 
+    def test_constant_exact_predictions_use_null_spearman(self):
+        """
+        验证常数预测不会把非标准 NaN 写入分析结果。
+
+        输入：两个预测成本相同、真实成本不同的真实复核候选。
+        输出：候选池 Spearman 使用 `None` 表示未定义。
+        逻辑：SciPy 在常数数组上返回 NaN，分析层必须将其标准化。
+        """
+
+        report = {
+            'objective': 'final_delivery_cost_only',
+            'generalization_scope': 'same_manhattan_1k_road_network_new_instances',
+            'data': {
+                'instance_count': 10,
+                'group_sample_count': 40,
+                'split_instance_counts': {'train': 6, 'validation': 2, 'test': 2},
+            },
+            'test_metrics': {
+                'sample_count': 8,
+                'mae': 1.0,
+                'mape_percent': 5.0,
+                'r2': 0.1,
+                'spearman': 0.0,
+                'within_instance_spearman': 0.0,
+            },
+            'search': {
+                'instance_id': 'constant__0000',
+                'customer_count': 50,
+                'historical_baseline_cost': 10.0,
+                'candidate_count': 2,
+            },
+            'exact_validation': {
+                'evaluated_candidate_count': 2,
+                'baseline_true_cost': 10.0,
+                'best_true_cost': 9.0,
+                'cost_improvement_vs_baseline': 0.1,
+                'candidates': [
+                    {'predicted_cost': 8.0, 'cost': 10.0},
+                    {'predicted_cost': 8.0, 'cost': 9.0},
+                ],
+            },
+        }
+
+        analysis = analyze_report(report)
+        self.assertIsNone(analysis['search_decision']['exact_pool_spearman'])
+
 
 if __name__ == '__main__':
     unittest.main()

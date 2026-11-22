@@ -662,7 +662,10 @@ def regression_metrics(samples: Sequence[GroupGraph], predictions: Sequence[floa
     mape = float(np.mean(np.abs(errors) / np.maximum(np.abs(actual), 1e-9)) * 100.0)
     denominator = float(np.sum((actual - actual.mean()) ** 2))
     r2 = 1.0 - float(np.sum(errors ** 2)) / denominator if denominator > 0 else 0.0
-    global_spearman = float(spearmanr(actual, predicted).statistic) if len(actual) > 1 else 0.0
+    if len(actual) > 1 and np.ptp(actual) > 0.0 and np.ptp(predicted) > 0.0:
+        global_spearman = float(spearmanr(actual, predicted).statistic)
+    else:
+        global_spearman = 0.0
 
     by_instance: dict[str, list[int]] = {}
     for index, sample in enumerate(samples):
@@ -671,7 +674,11 @@ def regression_metrics(samples: Sequence[GroupGraph], predictions: Sequence[floa
     for indices in by_instance.values():
         if len(indices) < 2:
             continue
-        value = spearmanr(actual[indices], predicted[indices]).statistic
+        instance_actual = actual[indices]
+        instance_predicted = predicted[indices]
+        if np.ptp(instance_actual) == 0.0 or np.ptp(instance_predicted) == 0.0:
+            continue
+        value = spearmanr(instance_actual, instance_predicted).statistic
         if np.isfinite(value):
             within_values.append(float(value))
 

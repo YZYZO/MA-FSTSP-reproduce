@@ -32,7 +32,10 @@ def analyze_report(report: dict) -> dict:
     finite_actual = actual[finite_mask]
 
     if len(finite_actual) >= 2:
-        exact_spearman = float(spearmanr(finite_actual, finite_predicted).statistic)
+        if np.ptp(finite_actual) == 0.0 or np.ptp(finite_predicted) == 0.0:
+            exact_spearman = None
+        else:
+            exact_spearman = float(spearmanr(finite_actual, finite_predicted).statistic)
         exact_mae = float(np.mean(np.abs(finite_predicted - finite_actual)))
         exact_mape = float(
             np.mean(np.abs(finite_predicted - finite_actual) / np.maximum(np.abs(finite_actual), 1e-9))
@@ -224,7 +227,7 @@ def main(argv=None) -> dict:
     output_dir = args.output_dir or args.report.parent
     output_dir.mkdir(parents=True, exist_ok=True)
     with (output_dir / 'experiment_analysis.json').open('w', encoding='utf-8') as handle:
-        json.dump(analysis, handle, ensure_ascii=False, indent=2)
+        json.dump(analysis, handle, ensure_ascii=False, indent=2, allow_nan=False)
     (output_dir / 'experiment_analysis.md').write_text(
         render_markdown(analysis),
         encoding='utf-8',

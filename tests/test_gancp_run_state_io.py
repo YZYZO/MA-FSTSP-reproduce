@@ -32,7 +32,7 @@ class TestAtomicRunStateWrite(unittest.TestCase):
                 {
                     'status': 'search',
                     'output': Path('results/example'),
-                    'scores': np.asarray([1.0, 2.0]),
+                    'scores': np.asarray([1.0, np.nan]),
                 },
             )
 
@@ -41,7 +41,7 @@ class TestAtomicRunStateWrite(unittest.TestCase):
 
             self.assertEqual(saved['status'], 'search')
             self.assertEqual(saved['output'], 'results\\example')
-            self.assertEqual(saved['scores'], [1.0, 2.0])
+            self.assertEqual(saved['scores'], [1.0, None])
             self.assertFalse((state_path.parent / '.run_state.json.tmp').exists())
 
 
