@@ -171,6 +171,30 @@ Top-K 真实复核的选择质量，以及历史标签与当前求解器的成�
   tests.test_gancp_pilot_analysis -v
 ```
 
+## 七篇论文成本代理统一对比
+
+`scripts/run_seven_method_comparison.py` 将 Learn to Formulate、NEO-LRP、SABLEA、
+Districting-Routing、GANCP、Decision-Focused Learning to Rank 和 Learning to Delegate
+适配到同一个 Manhattan 1K MA-FSTSP 实例。七种方法共享数据切分、2.0 倍可达性信任域、
+真实 Phase 2+3 求解器和每方法真实复核预算，最终只比较真实配送成本。
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\run_seven_method_comparison.py `
+  --output-dir results\seven_method_comparison\261124-seven-paper `
+  --exact-budget 6 `
+  --max-access-ratio 2.0
+```
+
+实验完成后生成统一排名和缺陷诊断：
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\analyze_seven_method_comparison.py `
+  results\seven_method_comparison\261124-seven-paper\experiment_report.json
+```
+
+完整方法映射、公平性口径和结论边界见
+[`docs/seven_method_comparison.md`](docs/seven_method_comparison.md)。
+
 当前脚本已经做了兼容处理：
 
 - 如果某些 `.npy` 结果文件不存在，对应图表会自动跳过，而不会报错退出。
