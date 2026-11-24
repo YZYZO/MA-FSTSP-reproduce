@@ -194,6 +194,8 @@ Districting-Routing、GANCP、Decision-Focused Learning to Rank 和 Learning to 
 
 完整方法映射、公平性口径和结论边界见
 [`docs/seven_method_comparison.md`](docs/seven_method_comparison.md)。
+本轮七方法正式结果与新方法方向见
+[`docs/seven_method_comparison_results.md`](docs/seven_method_comparison_results.md)。
 
 当前脚本已经做了兼容处理：
 

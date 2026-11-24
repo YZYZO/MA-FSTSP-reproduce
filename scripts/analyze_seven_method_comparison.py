@@ -66,7 +66,10 @@ def analyze_report(report: dict) -> dict:
         if _finite(pool_spearman) and float(pool_spearman) <= 0.0:
             defects.append('搜索后真实候选排序反向或失效')
         if exact['selection_regret'] > 0.02:
-            defects.append('代理第一名具有超过2%的选择后悔')
+            if method == 'sablea':
+                defects.append('早期主动轮次曾严重低估坏候选，跨轮预测不稳定')
+            else:
+                defects.append('代理第一名具有超过2%的选择后悔')
         if exact['cost_improvement_vs_baseline'] <= 1e-9:
             defects.append('固定真实预算内未超过MST基线')
         if exact['evaluated_candidate_count'] < exact['exact_budget']:
@@ -126,6 +129,12 @@ def render_markdown(analysis: dict) -> str:
             f"| {row['best_true_cost']:.4f} | {row['improvement_percent']:.2f}% "
             f"| {row['selection_regret_percent']:.2f}% | {pool_text} |"
         )
+
+    if 'sablea' in by_method:
+        lines.extend([
+            '',
+            '> 注：SABLEA 每轮会更新 Kriging，表中候选预测来自不同模型版本；其选择后悔和候选池 Spearman 仅用于诊断跨轮稳定性，不能与静态代理完全等价。',
+        ])
 
     lines.extend(['', '## 方法缺陷', ''])
     for method in analysis['ranking_by_best_true_cost']:

@@ -186,10 +186,20 @@ def _preload_exact_group_cache(
         return 0
     with report_path.open('r', encoding='utf-8') as handle:
         previous = json.load(handle)
-    if previous.get('search', {}).get('instance_id') != instance.instance_id:
+    previous_instance_id = (
+        previous.get('search', {}).get('instance_id')
+        or previous.get('data', {}).get('search_instance_id')
+    )
+    if previous_instance_id != instance.instance_id:
         return 0
     city_to_index = {int(city): index for index, city in enumerate(instance.cities)}
     records = previous.get('exact_validation', {}).get('candidates', [])
+    if not records:
+        records = [
+            record
+            for method in previous.get('methods', {}).values()
+            for record in method.get('exact_validation', {}).get('candidates', [])
+        ]
     loaded = 0
     for record in records:
         for group in record.get('groups', []):
@@ -499,6 +509,9 @@ def main(argv=None) -> dict:
             oracle,
             args,
         )
+        # SABLEA 会在搜索中吸收真实组标签；搜索后再次保存，确保检查点包含最终主动档案。
+        if method == 'sablea':
+            checkpoint = _save_predictor(method_dir, trained)
         method_report = {
             **METHOD_METADATA[method],
             'training': trained.training,
