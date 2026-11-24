@@ -164,6 +164,46 @@ def timeout_diagnostics(exact_validation: dict, time_limit: float) -> dict:
     }
 
 
+def preload_instance_report_cache(oracle, instance, instance_record: dict) -> dict:
+    """把当前批量报告中已完成方法的真实仓库组恢复到新 Oracle。
+
+    输入：新建的真实求解器、当前历史实例和该实例已经落盘的批量记录。
+    输出：加载、重复、成本冲突和无法映射的仓库组数量。
+    逻辑：断点恢复会重建 Oracle，因此按方法原始完成顺序恢复首次出现的真实结果；
+    同一仓库组若在中断前后曾被重复求解，则保留首次落盘值并记录冲突，保证恢复后的
+    所有后续方法继续共享同一真实成本基准。
+    """
+
+    city_to_index = {int(city): index for index, city in enumerate(instance.cities)}
+    diagnostics = {
+        'loaded_group_count': 0,
+        'duplicate_group_count': 0,
+        'conflicting_cost_count': 0,
+        'unmapped_group_count': 0,
+    }
+    for method_record in instance_record.get('methods', {}).values():
+        candidates = method_record.get('exact_validation', {}).get('candidates', [])
+        for candidate in candidates:
+            for group in candidate.get('groups', []):
+                try:
+                    customer_indices = tuple(sorted(
+                        city_to_index[int(city)] for city in group.get('customers', [])
+                    ))
+                except KeyError:
+                    diagnostics['unmapped_group_count'] += 1
+                    continue
+                key = (int(group['depot_index']), customer_indices)
+                if key in oracle.group_cache:
+                    diagnostics['duplicate_group_count'] += 1
+                    existing_cost = float(oracle.group_cache[key]['cost'])
+                    if abs(existing_cost - float(group['cost'])) > 1e-9:
+                        diagnostics['conflicting_cost_count'] += 1
+                    continue
+                oracle.group_cache[key] = group
+                diagnostics['loaded_group_count'] += 1
+    return diagnostics
+
+
 def _load_existing_report(report_path: Path) -> dict | None:
     """读取可恢复报告；文件不存在时返回空值。"""
 
@@ -309,11 +349,16 @@ def main(argv=None) -> dict:
         })
         # 缓存只在当前实例的七种方法之间共享，实例切换后重新构造。
         oracle = _build_oracle(graph, distance, instance, args.set_tsp_time_limit)
-        instance_record['preloaded_exact_group_count'] = _preload_exact_group_cache(
+        # 断点恢复时优先采用本批量报告已经落盘的真实值，再用外部历史报告补充缺失组。
+        resume_cache = preload_instance_report_cache(oracle, instance, instance_record)
+        external_cache_count = _preload_exact_group_cache(
             oracle,
             instance,
             args.exact_cache_report,
         )
+        instance_record['resume_cache_diagnostics'] = resume_cache
+        instance_record['preloaded_external_group_count'] = external_cache_count
+        instance_record['preloaded_exact_group_count'] = len(oracle.group_cache)
         for method in args.methods:
             if method in instance_record['methods']:
                 continue
