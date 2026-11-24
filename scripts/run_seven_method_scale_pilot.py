@@ -64,6 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--methods', nargs='+', choices=METHODS, default=list(METHODS))
     parser.add_argument('--customer-sizes', type=int, nargs='+', default=[50, 100, 150])
     parser.add_argument('--instances-per-size', type=int, default=3)
+    parser.add_argument('--instance-ids', nargs='+', default=None)
     parser.add_argument('--seed', type=int, default=261123)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--batch-size', type=int, default=8)
@@ -104,6 +105,26 @@ def select_scale_instances(instances, test_ids, customer_sizes, instances_per_si
                 f'{customer_size} 客户测试实例不足：需要 {instances_per_size}，实际 {len(candidates)}'
             )
         selected[int(customer_size)] = candidates[:instances_per_size]
+    return selected
+
+
+def select_exact_test_instances(instances, test_ids, instance_ids) -> dict[int, list]:
+    """从完整数据划分中按身份精确选择测试实例。
+
+    输入：实例字典、严格测试身份集合和需要运行的身份顺序。
+    输出：按客户规模分组、组内保持命令行顺序的实例映射。
+    逻辑：校正实验仍先加载完整规模数据并生成原始划分，只缩小搜索任务，不改变训练集、
+    测试集或代理模型所看到的数据。
+    """
+
+    selected: dict[int, list] = {}
+    for instance_id in instance_ids:
+        if instance_id not in instances:
+            raise ValueError(f'指定实例不存在：{instance_id}')
+        if instance_id not in test_ids:
+            raise ValueError(f'指定实例不属于严格测试集：{instance_id}')
+        instance = instances[instance_id]
+        selected.setdefault(len(instance.cities), []).append(instance)
     return selected
 
 
@@ -248,17 +269,25 @@ def main(argv=None) -> dict:
     train_samples = [sample for sample in samples if sample.instance_id in split['train']]
     validation_samples = [sample for sample in samples if sample.instance_id in split['validation']]
     test_samples = [sample for sample in samples if sample.instance_id in split['test']]
-    selected_by_size = select_scale_instances(
-        instances,
-        split['test'],
-        args.customer_sizes,
-        args.instances_per_size,
-    )
-    selected_instances = [
-        instance
-        for customer_size in args.customer_sizes
-        for instance in selected_by_size[int(customer_size)]
-    ]
+    if args.instance_ids:
+        selected_by_size = select_exact_test_instances(
+            instances,
+            split['test'],
+            args.instance_ids,
+        )
+        selected_instances = [instances[instance_id] for instance_id in args.instance_ids]
+    else:
+        selected_by_size = select_scale_instances(
+            instances,
+            split['test'],
+            args.customer_sizes,
+            args.instances_per_size,
+        )
+        selected_instances = [
+            instance
+            for customer_size in args.customer_sizes
+            for instance in selected_by_size[int(customer_size)]
+        ]
 
     if existing is None:
         report = {

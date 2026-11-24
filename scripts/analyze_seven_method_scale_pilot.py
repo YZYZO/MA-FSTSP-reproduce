@@ -111,6 +111,23 @@ def analyze_scale_report(report: dict) -> dict:
             ],
         })
 
+    baseline_consistency = []
+    for instance_id in sorted({row['instance_id'] for row in rows}):
+        group = [row for row in rows if row['instance_id'] == instance_id]
+        costs_by_method = {
+            row['method']: float(row['baseline_true_cost'])
+            for row in group
+        }
+        baseline_costs = list(costs_by_method.values())
+        cost_range = max(baseline_costs) - min(baseline_costs) if baseline_costs else 0.0
+        baseline_consistency.append({
+            'instance_id': instance_id,
+            'customer_count': group[0]['customer_count'] if group else None,
+            'consistent': cost_range <= 1e-9,
+            'cost_range': cost_range,
+            'costs_by_method': costs_by_method,
+        })
+
     return {
         'objective': report.get('objective'),
         'status': report.get('status'),
@@ -119,6 +136,10 @@ def analyze_scale_report(report: dict) -> dict:
         'rows': rows,
         'aggregates': aggregates,
         'instance_winners': winners,
+        'all_baselines_consistent': all(
+            item['consistent'] for item in baseline_consistency
+        ),
+        'baseline_consistency': baseline_consistency,
         'model_test_metrics_by_size': {
             method: model.get('test_metrics_by_size', {})
             for method, model in report.get('models', {}).items()
@@ -136,7 +157,25 @@ def render_markdown(analysis: dict) -> str:
         f"- 方法数：{analysis['method_count']}",
         '- 优化目标：仅真实最终配送成本。',
         '- 每个规模只有三个实例，本报告只做描述统计，不声称显著性。',
+        f"- 七方法基线一致性：{'通过' if analysis['all_baselines_consistent'] else '未通过'}。",
     ]
+    inconsistent = [
+        item for item in analysis['baseline_consistency']
+        if not item['consistent']
+    ]
+    if inconsistent:
+        lines.extend([
+            '',
+            '## 基线一致性警告',
+            '',
+            '以下实例不能直接比较方法改进率，应先统一真实求解缓存或重新运行：',
+            '',
+        ])
+        for item in inconsistent:
+            lines.append(
+                f"- `{item['instance_id']}`：七方法基线成本范围 "
+                f"{item['cost_range']:.4f}。"
+            )
     sizes = sorted({row['customer_count'] for row in analysis['aggregates']})
     for customer_count in sizes:
         lines.extend([
@@ -170,16 +209,11 @@ def render_markdown(analysis: dict) -> str:
     return '\n'.join(lines).rstrip() + '\n'
 
 
-def main(argv=None) -> dict:
-    """读取批量报告并写出 JSON、CSV 与 Markdown 聚合产物。"""
+def write_analysis_outputs(report: dict, output_dir: Path) -> dict:
+    """把内存报告分析后统一写出 JSON、Markdown 和实例级 CSV。"""
 
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('report_path', type=Path)
-    args = parser.parse_args(argv)
-    with args.report_path.open('r', encoding='utf-8') as handle:
-        report = json.load(handle)
     analysis = analyze_scale_report(report)
-    output_dir = args.report_path.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
     _write_json(output_dir / 'scale_analysis.json', analysis)
     (output_dir / 'scale_analysis.md').write_text(
         render_markdown(analysis),
@@ -193,6 +227,17 @@ def main(argv=None) -> dict:
         writer.writeheader()
         writer.writerows(analysis['rows'])
     return analysis
+
+
+def main(argv=None) -> dict:
+    """读取批量报告并写出 JSON、CSV 与 Markdown 聚合产物。"""
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('report_path', type=Path)
+    args = parser.parse_args(argv)
+    with args.report_path.open('r', encoding='utf-8') as handle:
+        report = json.load(handle)
+    return write_analysis_outputs(report, args.report_path.parent)
 
 
 if __name__ == '__main__':
