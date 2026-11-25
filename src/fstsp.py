@@ -46,6 +46,8 @@ class MultiAgentFlyingSidekickTSP(Baseline):
     # 每个仓库的集合 TSP 最多求解两分钟；达到时限但已有可行解时继续后续算法。
     SET_TSP_TIME_LIMIT_SECONDS = 120.0
     SET_TSP_RELATIVE_GAP = 1e-4
+    SET_TSP_RANDOM_SEED = 261123
+    SET_TSP_NUM_SEARCH_WORKERS = 0
 
     def __init__(self, graph, depots, cities, distance, drone, limit=1.5, speed=1.6, theta=(0.5, 0.5)):
         super().__init__(graph, depots, cities, distance, drone, limit, speed)
@@ -54,6 +56,8 @@ class MultiAgentFlyingSidekickTSP(Baseline):
         self.cost = 0
         self.theta = theta
         self.const = math.sqrt(2)
+        # 保存最近一次集合 TSP 的求解状态、界和 gap，供真实复核与稳定性审计读取。
+        self.last_set_tsp_diagnostics = None
 
         #语法：解包并合并两个字典，键相同时后面覆盖前面
         #作用：首先对客户节点（city），搜索整个图，保留无人机航程内的地图节点，组成键值对，构成客户集合
@@ -173,8 +177,7 @@ class MultiAgentFlyingSidekickTSP(Baseline):
             route = elkai.DistanceMatrix(int_matrix).solve_tsp()
             return route
 
-    @staticmethod
-    def set_tsp(convex_sets, distance, convex_set_distance):
+    def set_tsp(self, convex_sets, distance, convex_set_distance):
         """
         使用 OR-Tools CP-SAT 求解集合化 TSP 顺序问题。
 
@@ -294,9 +297,40 @@ class MultiAgentFlyingSidekickTSP(Baseline):
         solver.parameters.relative_gap_limit = (
             MultiAgentFlyingSidekickTSP.SET_TSP_RELATIVE_GAP
         )
-        solver.parameters.num_search_workers = 0
+        solver.parameters.random_seed = int(
+            MultiAgentFlyingSidekickTSP.SET_TSP_RANDOM_SEED
+        )
+        solver.parameters.num_search_workers = int(
+            MultiAgentFlyingSidekickTSP.SET_TSP_NUM_SEARCH_WORKERS
+        )
         status = solver.solve(model)
-        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+        objective_value = float(solver.objective_value) if feasible else None
+        best_bound = float(solver.best_objective_bound) if feasible else None
+        relative_gap = None
+        if feasible:
+            relative_gap = abs(objective_value - best_bound) / max(abs(objective_value), 1e-9)
+        self.last_set_tsp_diagnostics = {
+            'status': solver.status_name(status),
+            'feasible': feasible,
+            'objective_value': objective_value,
+            'best_objective_bound': best_bound,
+            'relative_gap': relative_gap,
+            'wall_time_seconds': float(solver.wall_time),
+            'num_conflicts': int(solver.num_conflicts),
+            'num_branches': int(solver.num_branches),
+            'configured_time_limit_seconds': float(
+                MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS
+            ),
+            'configured_relative_gap': float(
+                MultiAgentFlyingSidekickTSP.SET_TSP_RELATIVE_GAP
+            ),
+            'random_seed': int(MultiAgentFlyingSidekickTSP.SET_TSP_RANDOM_SEED),
+            'num_search_workers': int(
+                MultiAgentFlyingSidekickTSP.SET_TSP_NUM_SEARCH_WORKERS
+            ),
+        }
+        if not feasible:
             raise RuntimeError(
                 f'CP-SAT 未找到集合 TSP 可行解，当前状态：{solver.status_name(status)}'
             )

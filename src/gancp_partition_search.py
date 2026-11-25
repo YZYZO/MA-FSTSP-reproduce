@@ -416,6 +416,7 @@ class Phase23Oracle:
                 'cost': 0.0,
                 'phase2_seconds': 0.0,
                 'phase3_seconds': 0.0,
+                'set_tsp_diagnostics': None,
                 'visit_route': [depot, depot],
                 'solution': self.model.convert({'truck': [depot, depot], 'drone': []}),
             }
@@ -428,6 +429,10 @@ class Phase23Oracle:
         phase2_start = time.perf_counter()
         sequence = self.model.get_seq(depot, local_convex_sets)
         phase2_seconds = time.perf_counter() - phase2_start
+        # 在 Phase 3 开始前复制诊断，避免后续模型调用覆盖最近一次集合 TSP 状态。
+        set_tsp_diagnostics = dict(
+            getattr(self.model, 'last_set_tsp_diagnostics', None) or {}
+        )
         visit_route = [depot] + [customers[index - 1] for index in sequence[1:-1]] + [depot]
 
         phase3_start = time.perf_counter()
@@ -440,6 +445,7 @@ class Phase23Oracle:
             'cost': float(cost),
             'phase2_seconds': phase2_seconds,
             'phase3_seconds': phase3_seconds,
+            'set_tsp_diagnostics': set_tsp_diagnostics,
             'visit_route': visit_route,
             'solution': self.model.convert(raw_solution),
         }
