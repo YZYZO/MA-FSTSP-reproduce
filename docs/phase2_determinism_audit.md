@@ -48,3 +48,15 @@
 ```
 
 该审计可能运行数小时。完成后再根据成本稳定性、可行率和 gap 选择 50 实例正式实验的统一 Phase 2 协议。
+
+机器中断后从同一目录恢复：
+
+```powershell
+& "D:\Anaconda3\envs\MA-FSTSP\python.exe" scripts\run_phase2_determinism_audit.py `
+  --output-dir results\phase2_determinism_audit\261125-formal `
+  --time-limits 120 300 600 `
+  --repeats 3 `
+  --resume
+```
+
+恢复时会跳过成功或失败但已经完整落盘的试验，只重做死机时尚未写入报告的当前试验。

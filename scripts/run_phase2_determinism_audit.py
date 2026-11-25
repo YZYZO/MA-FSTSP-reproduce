@@ -45,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--seed', type=int, default=261123)
     parser.add_argument('--relative-gap', type=float, default=1e-4)
+    parser.add_argument('--resume', action='store_true')
     parser.add_argument('--quick', action='store_true')
     return parser
 
@@ -129,6 +130,24 @@ def summarize_trials(trials: list[dict]) -> list[dict]:
     return summaries
 
 
+def completed_trial_keys(trials: list[dict]) -> set[tuple[str, str, int]]:
+    """返回已经完整落盘的“实例—配置—重复编号”身份集合。
+
+    输入：报告中的试验记录列表。
+    输出：可用于断点跳过的稳定身份集合。
+    逻辑：成功和失败都属于已完成试验；只有死机时尚未写入报告的当前试验才会重做。
+    """
+
+    return {
+        (
+            str(trial['instance_id']),
+            str(trial['configuration']),
+            int(trial['repeat_index']),
+        )
+        for trial in trials
+    }
+
+
 def main(argv=None) -> dict:
     """逐配置重复求解三个大仓库组，并在每次试验后原子保存结果。"""
 
@@ -144,8 +163,12 @@ def main(argv=None) -> dict:
     report_path = output_dir / 'experiment_report.json'
     state_path = output_dir / 'run_state.json'
     configurations = build_audit_configurations(args.time_limits)
+    existing = None
+    if args.resume and report_path.exists():
+        with report_path.open('r', encoding='utf-8') as handle:
+            existing = json.load(handle)
 
-    _write_json(state_path, {'status': 'preparing_data'})
+    _write_json(state_path, {'status': 'preparing_data', 'resume': existing is not None})
     result_files = _discover_result_files(args.history_dir, args.customer_sizes)
     graph, distance, distance_stats = prepare_manhattan_road_network(
         args.graph_path,
@@ -160,36 +183,43 @@ def main(argv=None) -> dict:
             raise ValueError(f'审计实例不属于严格测试集：{instance_id}')
         selected.append(instances[instance_id])
 
-    report = {
-        'status': 'running',
-        'objective': 'phase2_repeatability_and_solution_quality',
-        'branch': '261125-phase2-determinism-audit',
-        'environment': _environment_report(),
-        'configuration': vars(args),
-        'solver_configurations': configurations,
-        'data': {
-            'result_files': result_files,
-            'instance_count': len(instances),
-            'split_instance_counts': {key: len(value) for key, value in split.items()},
-            'selected_instance_ids': [instance.instance_id for instance in selected],
-            'distance_initialization': distance_stats,
-        },
-        'groups': {},
-        'trials': [],
-        'summaries': [],
-    }
-    for instance in selected:
-        depot_index, customer_indices = select_largest_baseline_group(instance)
-        report['groups'][instance.instance_id] = {
-            'customer_count': len(instance.cities),
-            'depot_index': depot_index,
-            'depot_node': int(instance.depots[depot_index]),
-            'group_customer_count': len(customer_indices),
-            'customer_indices': list(customer_indices),
+    if existing is None:
+        report = {
+            'status': 'running',
+            'objective': 'phase2_repeatability_and_solution_quality',
+            'branch': '261125-phase2-determinism-audit',
+            'environment': _environment_report(),
+            'configuration': vars(args),
+            'solver_configurations': configurations,
+            'data': {
+                'result_files': result_files,
+                'instance_count': len(instances),
+                'split_instance_counts': {key: len(value) for key, value in split.items()},
+                'selected_instance_ids': [instance.instance_id for instance in selected],
+                'distance_initialization': distance_stats,
+            },
+            'groups': {},
+            'trials': [],
+            'summaries': [],
         }
+        for instance in selected:
+            depot_index, customer_indices = select_largest_baseline_group(instance)
+            report['groups'][instance.instance_id] = {
+                'customer_count': len(instance.cities),
+                'depot_index': depot_index,
+                'depot_node': int(instance.depots[depot_index]),
+                'group_customer_count': len(customer_indices),
+                'customer_indices': list(customer_indices),
+            }
+    else:
+        report = existing
+        report['status'] = 'running'
+        report['configuration']['resume'] = True
+        report['solver_configurations'] = configurations
     _write_json(report_path, report)
 
     total_trials = len(selected) * len(configurations) * args.repeats
+    completed_keys = completed_trial_keys(report.get('trials', []))
     trial_index = 0
     for instance in selected:
         group = report['groups'][instance.instance_id]
@@ -197,6 +227,9 @@ def main(argv=None) -> dict:
         for configuration in configurations:
             for repeat_index in range(1, args.repeats + 1):
                 trial_index += 1
+                trial_key = (instance.instance_id, configuration['name'], repeat_index)
+                if trial_key in completed_keys:
+                    continue
                 _write_json(state_path, {
                     'status': 'running_trial',
                     'trial_index': trial_index,
@@ -248,6 +281,7 @@ def main(argv=None) -> dict:
                     })
                 trial['elapsed_seconds'] = time.perf_counter() - started
                 report['trials'].append(trial)
+                completed_keys.add(trial_key)
                 report['summaries'] = summarize_trials(report['trials'])
                 _write_json(report_path, report)
 
