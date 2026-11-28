@@ -48,6 +48,27 @@ class MultiAgentFlyingSidekickTSP(Baseline):
     SET_TSP_RELATIVE_GAP = 1e-4
     SET_TSP_RANDOM_SEED = 261123
     SET_TSP_NUM_SEARCH_WORKERS = 0
+    # 限制 CP-SAT 自身可使用的近似内存；正式默认值保持与 OR-Tools 一致。
+    SET_TSP_MAX_MEMORY_MB = 10000
+    # OR-Tools 没有关闭该阈值的布尔开关；None 映射为现实中不可达的约 2 PB 上限。
+    SET_TSP_EFFECTIVELY_UNLIMITED_MEMORY_MB = 2_000_000_000
+    # 诊断开关默认关闭，避免普通实验产生大量求解日志或模型文件。
+    SET_TSP_LOG_SEARCH_PROGRESS = False
+    SET_TSP_MODEL_EXPORT_PATH = None
+    SET_TSP_STAGE_CALLBACK = None
+
+    @classmethod
+    def report_set_tsp_stage(cls, stage, details):
+        """向可选诊断回调报告 Set-TSP 阶段与结构化信息。
+
+        输入：阶段名称和可序列化的诊断字典。
+        输出：无；未配置回调时直接返回。
+        逻辑：正式求解保持零额外文件写入，诊断运行器可注入回调记录黑屏前最后阶段。
+        """
+
+        callback = cls.SET_TSP_STAGE_CALLBACK
+        if callback is not None:
+            callback(str(stage), dict(details))
 
     def __init__(self, graph, depots, cities, distance, drone, limit=1.5, speed=1.6, theta=(0.5, 0.5)):
         super().__init__(graph, depots, cities, distance, drone, limit, speed)
@@ -195,6 +216,14 @@ class MultiAgentFlyingSidekickTSP(Baseline):
         3. 在与原 Gurobi 默认值一致的相对误差范围内求解，并从选中弧恢复回路。
         """
         n = len(convex_sets)
+        candidate_sizes = [len(convex_set) for convex_set in convex_sets]
+        candidate_point_count = sum(candidate_sizes)
+        self.report_set_tsp_stage('model_build_started', {
+            'set_count': n,
+            'candidate_point_count': candidate_point_count,
+            'candidate_size_min': min(candidate_sizes),
+            'candidate_size_max': max(candidate_sizes),
+        })
         model = cp_model.CpModel()
 
         # select[u][v] 表示集合访问顺序中是否从集合 u 前往集合 v。
@@ -290,10 +319,28 @@ class MultiAgentFlyingSidekickTSP(Baseline):
             )
         )
 
+        # 模型规模用于定位特定实例是否在构模或求解阶段触发资源异常。
+        model_details = {
+            'set_count': n,
+            'candidate_point_count': candidate_point_count,
+            'variable_count': len(model.proto.variables),
+            'constraint_count': len(model.proto.constraints),
+            'objective_term_count': len(objective_variables),
+        }
+        self.report_set_tsp_stage('model_built', model_details)
+        export_path = MultiAgentFlyingSidekickTSP.SET_TSP_MODEL_EXPORT_PATH
+        if export_path:
+            model.export_to_file(str(export_path))
+            self.report_set_tsp_stage('model_exported', {
+                **model_details,
+                'model_export_path': str(export_path),
+            })
+
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = (
-            MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS
-        )
+        # 正数表示显式限制；None 或非正数保留 CP-SAT 默认值，供服务器正式实验取消限制。
+        time_limit_seconds = MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS
+        if time_limit_seconds is not None and float(time_limit_seconds) > 0:
+            solver.parameters.max_time_in_seconds = float(time_limit_seconds)
         solver.parameters.relative_gap_limit = (
             MultiAgentFlyingSidekickTSP.SET_TSP_RELATIVE_GAP
         )
@@ -303,6 +350,32 @@ class MultiAgentFlyingSidekickTSP(Baseline):
         solver.parameters.num_search_workers = int(
             MultiAgentFlyingSidekickTSP.SET_TSP_NUM_SEARCH_WORKERS
         )
+        max_memory_mb = MultiAgentFlyingSidekickTSP.SET_TSP_MAX_MEMORY_MB
+        effective_max_memory_mb = (
+            MultiAgentFlyingSidekickTSP.SET_TSP_EFFECTIVELY_UNLIMITED_MEMORY_MB
+            if max_memory_mb is None or int(max_memory_mb) <= 0
+            else int(max_memory_mb)
+        )
+        solver.parameters.max_memory_in_mb = effective_max_memory_mb
+        solver.parameters.log_search_progress = bool(
+            MultiAgentFlyingSidekickTSP.SET_TSP_LOG_SEARCH_PROGRESS
+        )
+        solver.parameters.log_to_stdout = True
+        self.report_set_tsp_stage('solve_started', {
+            **model_details,
+            'time_limit_seconds': (
+                None if time_limit_seconds is None or float(time_limit_seconds) <= 0
+                else float(time_limit_seconds)
+            ),
+            'num_search_workers': int(
+                MultiAgentFlyingSidekickTSP.SET_TSP_NUM_SEARCH_WORKERS
+            ),
+            'max_memory_mb': (
+                None if max_memory_mb is None or int(max_memory_mb) <= 0
+                else int(max_memory_mb)
+            ),
+            'solver_max_memory_mb': effective_max_memory_mb,
+        })
         status = solver.solve(model)
         feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
         objective_value = float(solver.objective_value) if feasible else None
@@ -310,6 +383,15 @@ class MultiAgentFlyingSidekickTSP(Baseline):
         relative_gap = None
         if feasible:
             relative_gap = abs(objective_value - best_bound) / max(abs(objective_value), 1e-9)
+        self.report_set_tsp_stage('solve_finished', {
+            **model_details,
+            'status': solver.status_name(status),
+            'feasible': feasible,
+            'wall_time_seconds': float(solver.wall_time),
+            'objective_value': objective_value,
+            'best_objective_bound': best_bound,
+            'relative_gap': relative_gap,
+        })
         self.last_set_tsp_diagnostics = {
             'status': solver.status_name(status),
             'feasible': feasible,
@@ -319,8 +401,9 @@ class MultiAgentFlyingSidekickTSP(Baseline):
             'wall_time_seconds': float(solver.wall_time),
             'num_conflicts': int(solver.num_conflicts),
             'num_branches': int(solver.num_branches),
-            'configured_time_limit_seconds': float(
-                MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS
+            'configured_time_limit_seconds': (
+                None if time_limit_seconds is None or float(time_limit_seconds) <= 0
+                else float(time_limit_seconds)
             ),
             'configured_relative_gap': float(
                 MultiAgentFlyingSidekickTSP.SET_TSP_RELATIVE_GAP
@@ -329,6 +412,12 @@ class MultiAgentFlyingSidekickTSP(Baseline):
             'num_search_workers': int(
                 MultiAgentFlyingSidekickTSP.SET_TSP_NUM_SEARCH_WORKERS
             ),
+            'max_memory_mb': (
+                None if max_memory_mb is None or int(max_memory_mb) <= 0
+                else int(max_memory_mb)
+            ),
+            'solver_max_memory_mb': effective_max_memory_mb,
+            'model': model_details,
         }
         if not feasible:
             raise RuntimeError(

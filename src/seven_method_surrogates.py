@@ -266,6 +266,73 @@ class DistrictingGCNCostRegressor(nn.Module):
         return self.readout(torch.cat([depot_hidden, mean_pool, size_feature], dim=-1)).squeeze(-1)
 
 
+class DelegationCostRegressor(nn.Module):
+    """Learning to Delegate 风格的绝对仓库组成本预测器。
+
+    输入：仓库组节点特征、有向边特征和有效节点掩码。
+    输出：每个仓库组一个非负归一化成本。
+    逻辑：以仓库表示作为委派查询，结合仓库到客户及客户返回仓库的有向边特征，
+    对客户贡献执行注意力汇总，再通过绝对成本回归头完成用户确认的成本预测适配。
+    """
+
+    def __init__(
+        self,
+        node_dim: int = 8,
+        edge_dim: int = 4,
+        hidden_dim: int = 64,
+    ):
+        super().__init__()
+        self.hidden_dim = hidden_dim
+        self.node_encoder = nn.Sequential(
+            nn.Linear(node_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+        )
+        self.depot_edge_encoder = nn.Sequential(
+            nn.Linear(edge_dim * 2, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+        )
+        self.query = nn.Linear(hidden_dim, hidden_dim, bias=False)
+        self.key = nn.Linear(hidden_dim, hidden_dim, bias=False)
+        self.value = nn.Linear(hidden_dim, hidden_dim, bias=False)
+        self.readout = nn.Sequential(
+            nn.Linear(hidden_dim * 3 + 1, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim // 2),
+            nn.ReLU(),
+            nn.Linear(hidden_dim // 2, 1),
+            nn.Softplus(),
+        )
+
+    def forward(self, node_features, edge_features, node_mask):
+        """按仓库条件注意力汇总客户，并输出归一化绝对成本。"""
+
+        hidden = self.node_encoder(node_features)
+        depot_edges = torch.cat(
+            [edge_features[:, 0, :, :], edge_features[:, :, 0, :]],
+            dim=-1,
+        )
+        hidden = (hidden + self.depot_edge_encoder(depot_edges)) * node_mask.unsqueeze(-1)
+        depot_hidden = hidden[:, 0, :]
+        scores = torch.sum(
+            self.query(depot_hidden).unsqueeze(1) * self.key(hidden),
+            dim=-1,
+        ) / math.sqrt(self.hidden_dim)
+        scores = scores.masked_fill(~node_mask, -1e9)
+        attention = torch.softmax(scores, dim=-1)
+        delegated_pool = torch.sum(attention.unsqueeze(-1) * self.value(hidden), dim=1)
+        masked_hidden = hidden.masked_fill(~node_mask.unsqueeze(-1), -1e9)
+        max_pool = masked_hidden.max(dim=1).values
+        counts = node_mask.sum(dim=1, keepdim=True).clamp(min=1).float()
+        size_feature = torch.log1p(counts) / math.log(151.0)
+        representation = torch.cat(
+            [depot_hidden, delegated_pool, max_pool, size_feature],
+            dim=-1,
+        )
+        return self.readout(representation).squeeze(-1)
+
+
 class TorchCostPredictor:
     """把统一前向签名的 PyTorch 模型包装为组成本预测器。"""
 

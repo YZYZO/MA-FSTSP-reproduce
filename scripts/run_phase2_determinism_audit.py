@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -45,9 +47,119 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--seed', type=int, default=261123)
     parser.add_argument('--relative-gap', type=float, default=1e-4)
+    parser.add_argument('--solver-memory-mb', type=int, default=2048)
+    parser.add_argument('--watchdog-memory-mb', type=float, default=4096.0)
+    parser.add_argument('--watchdog-timeout-seconds', type=float, default=None)
+    parser.add_argument('--isolated-trials', action='store_true')
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--quick', action='store_true')
     return parser
+
+
+def build_isolated_trial_command(
+    args,
+    output_dir: Path,
+    instance_id: str,
+    customer_size: int,
+    configuration: dict,
+) -> list[str]:
+    """构造单个仓库组隔离求解命令。
+
+    输入：正式审计参数、独立输出目录、实例身份、客户规模和求解配置。
+    输出：调用隔离诊断控制器的完整命令列表。
+    逻辑：每项试验使用全新 Python 进程，并由诊断控制器实施内存和总时间警戒。
+    """
+
+    timeout_seconds = args.watchdog_timeout_seconds
+    if timeout_seconds is None:
+        timeout_seconds = float(configuration['time_limit_seconds']) + 300.0
+    return [
+        sys.executable,
+        '-u',
+        str(PROJECT_ROOT / 'scripts' / 'run_phase2_isolated_diagnostic.py'),
+        '--history-dir',
+        str(args.history_dir),
+        '--graph-path',
+        str(args.graph_path),
+        '--output-dir',
+        str(output_dir),
+        '--instance-id',
+        instance_id,
+        '--customer-size',
+        str(customer_size),
+        '--time-limit',
+        str(configuration['time_limit_seconds']),
+        '--num-search-workers',
+        str(configuration['num_search_workers']),
+        '--seed',
+        str(args.seed),
+        '--relative-gap',
+        str(args.relative_gap),
+        '--solver-memory-mb',
+        str(args.solver_memory_mb),
+        '--watchdog-memory-mb',
+        str(args.watchdog_memory_mb),
+        '--watchdog-timeout-seconds',
+        str(timeout_seconds),
+    ]
+
+
+def run_isolated_trial(
+    args,
+    output_dir: Path,
+    instance,
+    configuration: dict,
+) -> tuple[dict, dict]:
+    """运行一个独立仓库组试验并读取诊断报告。
+
+    输入：审计参数、试验输出目录、历史实例和求解配置。
+    输出：原始仓库组结果和隔离进程诊断摘要。
+    逻辑：控制器或工作进程异常时抛出错误，由正式报告按失败试验落盘。
+    """
+
+    command = build_isolated_trial_command(
+        args,
+        output_dir,
+        instance.instance_id,
+        len(instance.cities),
+        configuration,
+    )
+    environment = os.environ.copy()
+    environment['PYTHONUNBUFFERED'] = '1'
+    completed = subprocess.run(
+        command,
+        cwd=PROJECT_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        check=False,
+    )
+    diagnostic_path = output_dir / 'diagnostic_report.json'
+    if not diagnostic_path.exists():
+        raise RuntimeError(
+            f'隔离控制器未生成诊断报告，退出码={completed.returncode}，'
+            f'标准错误={completed.stderr[-1000:]}'
+        )
+    with diagnostic_path.open('r', encoding='utf-8') as handle:
+        diagnostic = json.load(handle)
+    if diagnostic.get('status') != 'success' or diagnostic.get('worker_result') is None:
+        last_state = diagnostic.get('last_state') or {}
+        raise RuntimeError(
+            f"隔离仓库组求解失败，退出码={completed.returncode}，"
+            f"终止原因={diagnostic.get('termination_reason')}，"
+            f"最后阶段={last_state.get('stage')}，"
+            f"详情={last_state.get('details')}"
+        )
+    isolation = {
+        'output_dir': str(output_dir),
+        'controller_exit_code': completed.returncode,
+        'peak_working_set_mb': diagnostic.get('peak_working_set_mb'),
+        'termination_reason': diagnostic.get('termination_reason'),
+        'last_stage': (diagnostic.get('last_state') or {}).get('stage'),
+    }
+    return diagnostic['worker_result'], isolation
 
 
 def build_audit_configurations(time_limits: list[float]) -> list[dict]:
@@ -215,6 +327,10 @@ def main(argv=None) -> dict:
         report = existing
         report['status'] = 'running'
         report['configuration']['resume'] = True
+        report['configuration']['solver_memory_mb'] = args.solver_memory_mb
+        report['configuration']['watchdog_memory_mb'] = args.watchdog_memory_mb
+        report['configuration']['watchdog_timeout_seconds'] = args.watchdog_timeout_seconds
+        report['configuration']['isolated_trials'] = args.isolated_trials
         report['solver_configurations'] = configurations
     _write_json(report_path, report)
 
@@ -243,12 +359,6 @@ def main(argv=None) -> dict:
                     configuration['num_search_workers']
                 )
                 MultiAgentFlyingSidekickTSP.SET_TSP_RELATIVE_GAP = args.relative_gap
-                oracle = _build_oracle(
-                    graph,
-                    distance,
-                    instance,
-                    configuration['time_limit_seconds'],
-                )
                 started = time.perf_counter()
                 trial = {
                     'instance_id': instance.instance_id,
@@ -257,9 +367,34 @@ def main(argv=None) -> dict:
                     'num_search_workers': configuration['num_search_workers'],
                     'random_seed': args.seed,
                     'repeat_index': repeat_index,
+                    'isolated': bool(args.isolated_trials),
                 }
+                oracle = None
                 try:
-                    result = oracle._evaluate_group(group['depot_index'], customer_indices)
+                    isolation = None
+                    if args.isolated_trials:
+                        isolated_output_dir = (
+                            output_dir
+                            / 'isolated_trials'
+                            / f'{trial_index:03d}_{configuration["name"]}_r{repeat_index}'
+                        )
+                        result, isolation = run_isolated_trial(
+                            args,
+                            isolated_output_dir,
+                            instance,
+                            configuration,
+                        )
+                    else:
+                        oracle = _build_oracle(
+                            graph,
+                            distance,
+                            instance,
+                            configuration['time_limit_seconds'],
+                        )
+                        result = oracle._evaluate_group(
+                            group['depot_index'],
+                            customer_indices,
+                        )
                     trial.update({
                         'success': True,
                         'group_cost': result['cost'],
@@ -267,6 +402,7 @@ def main(argv=None) -> dict:
                         'phase3_seconds': result['phase3_seconds'],
                         'visit_route': result['visit_route'],
                         'set_tsp_diagnostics': result['set_tsp_diagnostics'],
+                        'isolation': isolation,
                         'error': None,
                     })
                 except Exception as error:
@@ -276,7 +412,11 @@ def main(argv=None) -> dict:
                         'phase2_seconds': None,
                         'phase3_seconds': None,
                         'visit_route': None,
-                        'set_tsp_diagnostics': oracle.model.last_set_tsp_diagnostics,
+                        'set_tsp_diagnostics': (
+                            oracle.model.last_set_tsp_diagnostics
+                            if oracle is not None else None
+                        ),
+                        'isolation': None,
                         'error': f'{type(error).__name__}: {error}',
                     })
                 trial['elapsed_seconds'] = time.perf_counter() - started

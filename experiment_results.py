@@ -141,6 +141,7 @@ def _solve_model_with_process_data(model):
             'objective_contribution': 0.0,
             'set_tsp_seconds': 0.0,
             'local_search_seconds': 0.0,
+            'set_tsp_diagnostics': None,
         }
 
         if len(group) == 0:
@@ -151,6 +152,8 @@ def _solve_model_with_process_data(model):
             start = time.perf_counter()
             sequence = model.get_seq(depot, local_convex_sets)
             record['set_tsp_seconds'] = time.perf_counter() - start
+            # 保存求解状态、gap 与资源协议，使成本标签可区分最优解和协议内可行解。
+            record['set_tsp_diagnostics'] = model.last_set_tsp_diagnostics
             visit_route = [depot] + [group[index - 1] for index in sequence[1:-1]] + [depot]
             record['set_tsp_sequence'] = list(sequence)
             record['visit_route'] = visit_route
@@ -446,6 +449,7 @@ def _build_stsp_result_arrays(
                 'set_tsp_solver': record['set_tsp_solver'],
                 'set_tsp_sequence': record['set_tsp_sequence'],
                 'visit_route': record['visit_route'],
+                'set_tsp_diagnostics': record.get('set_tsp_diagnostics'),
             }
             for record in records
         ])
