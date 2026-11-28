@@ -9,7 +9,7 @@
 1. 检查主环境和路网、训练历史；
 2. 运行本次新增的独立测试；
 3. 为 50、100、150 客户分别生成 50 个训练/验证实例和 50 个未见测试实例；
-4. 使用无时间上限、无实际内存约束、固定单线程的 Phase 2+3 协议生成真实标签；
+4. 使用无时间上限、约 1 TB 内存上限、固定单线程的 Phase 2+3 协议生成真实标签；
 5. 在相同训练、验证和外部测试集上训练七种成本代理；
 6. 保存组级预测、完整分区求和预测、分层指标、检查点和运行环境；
 7. 把整个运行目录打包为 `tar.gz`。
@@ -22,7 +22,7 @@
 
 - `datasets/nyc_1024.graphml`：固定 Manhattan 1K 路网。
 
-正式脚本默认重新生成训练/验证和测试两批数据，确保二者都使用无时间上限、固定单线程、无实际内存约束的同一标签协议。旧历史 NPZ 使用过不同的时限或线程协议，不会默认混入正式结果。
+正式脚本默认重新生成训练/验证和测试两批数据，确保二者都使用无时间上限、固定单线程、约 1 TB 进程内存上限的同一标签协议。旧历史 NPZ 使用过不同的时限或线程协议，不会默认混入正式结果。
 
 七篇论文原仓库不需要同时放进本实验目录，也不需要逐个激活七个 Conda 环境。正式统一实验只使用 `MA-FSTSP-reproduce` 的主环境；七个原环境只用于核对作者代码。
 
@@ -35,10 +35,17 @@ conda activate MA-FSTSP
 bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
 ```
 
-脚本不安装依赖，并把 OR-Tools 内部内存阈值提高到约 2 PB，使其在现实服务器上不构成限制。默认使用 CPU；如主环境和服务器 GPU 均已正确配置，可显式指定：
+脚本不安装依赖。服务器总内存按 2 TB 计算，默认同时设置 Linux 进程地址空间和 OR-Tools 内部上限为 `1,000,000 MB`，给操作系统、文件缓存和其他进程保留接近一半空间。默认使用 CPU；如主环境和服务器 GPU 均已正确配置，可显式指定：
 
 ```bash
 DEVICE=cuda bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
+```
+
+如服务器同时还运行其他大任务，可进一步降低上限：
+
+```bash
+PROCESS_MEMORY_LIMIT_MB=750000 \
+bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
 ```
 
 中断后使用完全相同的命令继续。不要更换运行身份，否则会创建另一批结果。

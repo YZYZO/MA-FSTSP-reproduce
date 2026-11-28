@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--solver-seed', type=int, default=261123)
     parser.add_argument('--run-prefix', default='heldout')
     parser.add_argument('--set-tsp-time-limit', type=float, default=0.0)
+    parser.add_argument('--max-memory-mb', type=int, default=1_000_000)
     parser.add_argument('--relative-gap', type=float, default=1e-4)
     parser.add_argument('--num-search-workers', type=int, default=1)
     parser.add_argument('--resume', action='store_true')
@@ -60,21 +61,18 @@ def peak_memory_mb() -> float | None:
 def configure_solver_protocol(args) -> dict:
     """配置统一 Phase 2 协议；输入命令行参数，输出可写入清单的协议字典。"""
 
-    # 正式服务器实验取消时间和实际内存约束，并用单线程固定随机种子提高标签可复现性。
+    # 正式服务器实验取消时间限制，但保留进程级与求解器级内存保护。
     MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS = (
         None if args.set_tsp_time_limit <= 0 else float(args.set_tsp_time_limit)
     )
-    MultiAgentFlyingSidekickTSP.SET_TSP_MAX_MEMORY_MB = None
+    MultiAgentFlyingSidekickTSP.SET_TSP_MAX_MEMORY_MB = int(args.max_memory_mb)
     MultiAgentFlyingSidekickTSP.SET_TSP_RELATIVE_GAP = float(args.relative_gap)
     MultiAgentFlyingSidekickTSP.SET_TSP_RANDOM_SEED = int(args.solver_seed)
     MultiAgentFlyingSidekickTSP.SET_TSP_NUM_SEARCH_WORKERS = int(args.num_search_workers)
     return {
         'set_tsp_time_limit_seconds': MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS,
-        'set_tsp_max_memory_mb': None,
-        'set_tsp_solver_max_memory_mb': (
-            MultiAgentFlyingSidekickTSP.SET_TSP_EFFECTIVELY_UNLIMITED_MEMORY_MB
-        ),
-        'memory_policy': 'effectively_unlimited',
+        'set_tsp_max_memory_mb': MultiAgentFlyingSidekickTSP.SET_TSP_MAX_MEMORY_MB,
+        'memory_policy': 'capped',
         'set_tsp_relative_gap': MultiAgentFlyingSidekickTSP.SET_TSP_RELATIVE_GAP,
         'set_tsp_random_seed': MultiAgentFlyingSidekickTSP.SET_TSP_RANDOM_SEED,
         'set_tsp_num_search_workers': MultiAgentFlyingSidekickTSP.SET_TSP_NUM_SEARCH_WORKERS,

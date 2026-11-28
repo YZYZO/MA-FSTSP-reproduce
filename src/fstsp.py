@@ -50,8 +50,8 @@ class MultiAgentFlyingSidekickTSP(Baseline):
     SET_TSP_NUM_SEARCH_WORKERS = 0
     # 限制 CP-SAT 自身可使用的近似内存；正式默认值保持与 OR-Tools 一致。
     SET_TSP_MAX_MEMORY_MB = 10000
-    # OR-Tools 没有关闭该阈值的布尔开关；None 映射为现实中不可达的约 2 PB 上限。
-    SET_TSP_EFFECTIVELY_UNLIMITED_MEMORY_MB = 2_000_000_000
+    # 调用方未提供正数阈值时回退到保守默认值，避免意外取消服务器内存保护。
+    SET_TSP_FALLBACK_MAX_MEMORY_MB = 10000
     # 诊断开关默认关闭，避免普通实验产生大量求解日志或模型文件。
     SET_TSP_LOG_SEARCH_PROGRESS = False
     SET_TSP_MODEL_EXPORT_PATH = None
@@ -352,7 +352,7 @@ class MultiAgentFlyingSidekickTSP(Baseline):
         )
         max_memory_mb = MultiAgentFlyingSidekickTSP.SET_TSP_MAX_MEMORY_MB
         effective_max_memory_mb = (
-            MultiAgentFlyingSidekickTSP.SET_TSP_EFFECTIVELY_UNLIMITED_MEMORY_MB
+            MultiAgentFlyingSidekickTSP.SET_TSP_FALLBACK_MAX_MEMORY_MB
             if max_memory_mb is None or int(max_memory_mb) <= 0
             else int(max_memory_mb)
         )

@@ -88,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--max-epochs', type=int, default=160)
     parser.add_argument('--patience', type=int, default=25)
     parser.add_argument('--kriging-initial-archive', type=int, default=120)
+    parser.add_argument('--process-memory-limit-mb', type=int, default=None)
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--quick', action='store_true')
     return parser
@@ -526,7 +527,7 @@ def write_summary(path: Path, report: dict) -> None:
         f"- 路网：{report['data']['graph_path']}",
         f"- 测试来源：{report['data']['test_mode']}",
         '- 预测单元：单个仓库及其客户组；完整分区成本为非空仓库组预测之和。',
-        '- 内存策略：不设置实际内存约束，仅记录峰值内存。',
+        f"- 进程内存上限：{report['training_configuration']['memory_limit_mb']} MB。",
         '',
         '| 方法 | 组级 MAE | 组级 R² | 组级 Spearman | 分区和 MAE | 分区和 WAPE | 训练秒数 |',
         '|---|---:|---:|---:|---:|---:|---:|',
@@ -660,7 +661,7 @@ def main(argv=None) -> dict:
             'max_epochs': args.max_epochs,
             'patience': args.patience,
             'kriging_initial_archive': args.kriging_initial_archive,
-            'memory_limit_mb': None,
+            'memory_limit_mb': args.process_memory_limit_mb,
         },
         'environment': {
             'python': platform.python_version(),

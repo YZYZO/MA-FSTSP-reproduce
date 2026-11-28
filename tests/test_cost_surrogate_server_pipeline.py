@@ -136,11 +136,12 @@ class CostSurrogateServerPipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '求解协议不一致'):
             verify_matching_label_protocols(training, test)
 
-    def test_server_protocol_disables_time_and_memory_limits(self):
-        """正式服务器参数为零时应取消时间和内存限制，同时保留确定性单线程。"""
+    def test_server_protocol_disables_time_but_caps_memory(self):
+        """正式服务器应取消时间限制、保留 1 TB 内存保护和确定性单线程。"""
 
         class Args:
             set_tsp_time_limit = 0.0
+            max_memory_mb = 1_000_000
             relative_gap = 1e-4
             seed = 261128
             solver_seed = 261123
@@ -151,9 +152,8 @@ class CostSurrogateServerPipelineTest(unittest.TestCase):
         try:
             protocol = configure_solver_protocol(Args())
             self.assertIsNone(protocol['set_tsp_time_limit_seconds'])
-            self.assertIsNone(protocol['set_tsp_max_memory_mb'])
-            self.assertEqual(protocol['memory_policy'], 'effectively_unlimited')
-            self.assertGreater(protocol['set_tsp_solver_max_memory_mb'], 1_000_000_000)
+            self.assertEqual(protocol['set_tsp_max_memory_mb'], 1_000_000)
+            self.assertEqual(protocol['memory_policy'], 'capped')
             self.assertEqual(protocol['set_tsp_num_search_workers'], 1)
         finally:
             MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS = original_time

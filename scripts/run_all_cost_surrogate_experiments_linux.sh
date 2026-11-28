@@ -19,6 +19,8 @@ TEST_INSTANCES_PER_SIZE="${TEST_INSTANCES_PER_SIZE:-50}"
 SEED="${SEED:-261128}"
 TEST_SEED="${TEST_SEED:-$((SEED + 1000000))}"
 SOLVER_SEED="${SOLVER_SEED:-261123}"
+# 服务器总内存为 2 TB；默认只允许本流水线单进程使用约 1 TB。
+PROCESS_MEMORY_LIMIT_MB="${PROCESS_MEMORY_LIMIT_MB:-1000000}"
 GRAPH_PATH="${GRAPH_PATH:-${PROJECT_ROOT}/datasets/nyc_1024.graphml}"
 OUTPUT_DIR="${PROJECT_ROOT}/results/${RUN_ID}"
 TRAINING_DIR="${OUTPUT_DIR}/training_data"
@@ -31,11 +33,24 @@ ARCHIVE_PATH="${PROJECT_ROOT}/results/${RUN_ID}.tar.gz"
 mkdir -p "${OUTPUT_DIR}"
 exec > >(tee -a "${LOG_PATH}") 2>&1
 
+# RLIMIT_AS 覆盖 Python、OR-Tools、PyTorch 和本进程创建的全部内存映射。
+REQUESTED_MEMORY_LIMIT_KB=$((PROCESS_MEMORY_LIMIT_MB * 1024))
+CURRENT_MEMORY_LIMIT_KB="$(ulimit -v)"
+if [[ "${CURRENT_MEMORY_LIMIT_KB}" == "unlimited" ]]; then
+  ulimit -v "${REQUESTED_MEMORY_LIMIT_KB}"
+  EFFECTIVE_MEMORY_LIMIT_MB="${PROCESS_MEMORY_LIMIT_MB}"
+elif (( CURRENT_MEMORY_LIMIT_KB > REQUESTED_MEMORY_LIMIT_KB )); then
+  ulimit -v "${REQUESTED_MEMORY_LIMIT_KB}"
+  EFFECTIVE_MEMORY_LIMIT_MB="${PROCESS_MEMORY_LIMIT_MB}"
+else
+  EFFECTIVE_MEMORY_LIMIT_MB=$((CURRENT_MEMORY_LIMIT_KB / 1024))
+fi
+
 echo "[$(date --iso-8601=seconds)] 开始运行 ${RUN_ID}"
 echo "Python: ${PYTHON_BIN}"
 echo "训练历史: ${HISTORY_DIR}"
 echo "输出目录: ${OUTPUT_DIR}"
-echo "内存策略: 不设置实际内存约束（求解器阈值提高到约 2 PB），仅记录峰值内存。"
+echo "内存策略: 进程与 CP-SAT 上限均为 ${EFFECTIVE_MEMORY_LIMIT_MB} MB，并记录峰值内存。"
 
 if [[ ! -f "${GRAPH_PATH}" ]]; then
   echo "缺少路网文件: ${GRAPH_PATH}" >&2
@@ -71,6 +86,7 @@ if [[ "${GENERATE_TRAINING}" == "1" ]]; then
     --solver-seed "${SOLVER_SEED}" \
     --run-prefix "${RUN_ID}-train" \
     --set-tsp-time-limit 0 \
+    --max-memory-mb "${EFFECTIVE_MEMORY_LIMIT_MB}" \
     --num-search-workers 1 \
     --resume
 fi
@@ -91,6 +107,7 @@ if [[ "${GENERATE_HELDOUT}" == "1" ]]; then
     --solver-seed "${SOLVER_SEED}" \
     --run-prefix "${RUN_ID}-test" \
     --set-tsp-time-limit 0 \
+    --max-memory-mb "${EFFECTIVE_MEMORY_LIMIT_MB}" \
     --num-search-workers 1 \
     --resume
 fi
@@ -110,6 +127,7 @@ fi
   --minimum-test-instances-per-size "${TEST_INSTANCES_PER_SIZE}" \
   --seed "${SEED}" \
   --device "${DEVICE}" \
+  --process-memory-limit-mb "${EFFECTIVE_MEMORY_LIMIT_MB}" \
   --resume
 
 tar -czf "${ARCHIVE_PATH}" -C "${PROJECT_ROOT}/results" "${RUN_ID}"
