@@ -7,7 +7,10 @@ import unittest
 import numpy as np
 import torch
 
-from scripts.generate_cost_surrogate_dataset import configure_solver_protocol
+from scripts.generate_cost_surrogate_dataset import (
+    configure_solver_protocol,
+    validate_resume_manifest,
+)
 from scripts.run_seven_cost_surrogate_benchmark import (
     aggregate_partition_rows,
     build_benchmark_split,
@@ -136,25 +139,52 @@ class CostSurrogateServerPipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '求解协议不一致'):
             verify_matching_label_protocols(training, test)
 
-    def test_server_protocol_disables_time_but_caps_memory(self):
-        """正式服务器应取消时间限制、保留 1 TB 内存保护和确定性单线程。"""
+    def test_resume_rejects_changed_worker_and_time_protocol(self):
+        """单线程无限时结果不得与多线程限时结果在同一目录中续跑混合。"""
+
+        common = {
+            'graph_path': 'graph.graphml',
+            'customer_sizes': [50, 100, 150],
+            'instances_per_size': 50,
+            'sampling_seed': 261129,
+            'run_prefix': 'formal',
+        }
+        previous = {
+            **common,
+            'solver_protocol': {
+                'set_tsp_time_limit_seconds': None,
+                'set_tsp_num_search_workers': 1,
+            },
+        }
+        expected = {
+            **common,
+            'solver_protocol': {
+                'set_tsp_time_limit_seconds': 300.0,
+                'set_tsp_num_search_workers': 128,
+            },
+        }
+        with self.assertRaisesRegex(ValueError, '新的运行编号'):
+            validate_resume_manifest(previous, expected)
+
+    def test_server_protocol_uses_parallel_time_and_memory_limits(self):
+        """正式服务器应使用300秒、128 worker和约1 TB内存保护。"""
 
         class Args:
-            set_tsp_time_limit = 0.0
+            set_tsp_time_limit = 300.0
             max_memory_mb = 1_000_000
             relative_gap = 1e-4
             seed = 261128
             solver_seed = 261123
-            num_search_workers = 1
+            num_search_workers = 128
 
         original_time = MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS
         original_memory = MultiAgentFlyingSidekickTSP.SET_TSP_MAX_MEMORY_MB
         try:
             protocol = configure_solver_protocol(Args())
-            self.assertIsNone(protocol['set_tsp_time_limit_seconds'])
+            self.assertEqual(protocol['set_tsp_time_limit_seconds'], 300.0)
             self.assertEqual(protocol['set_tsp_max_memory_mb'], 1_000_000)
             self.assertEqual(protocol['memory_policy'], 'capped')
-            self.assertEqual(protocol['set_tsp_num_search_workers'], 1)
+            self.assertEqual(protocol['set_tsp_num_search_workers'], 128)
         finally:
             MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS = original_time
             MultiAgentFlyingSidekickTSP.SET_TSP_MAX_MEMORY_MB = original_memory

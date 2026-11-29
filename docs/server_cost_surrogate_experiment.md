@@ -9,7 +9,7 @@
 1. 检查主环境和路网、训练历史；
 2. 运行本次新增的独立测试；
 3. 为 50、100、150 客户分别生成 50 个训练/验证实例和 50 个未见测试实例；
-4. 使用无时间上限、约 1 TB 内存上限、固定单线程的 Phase 2+3 协议生成真实标签；
+4. 使用每仓库组 300 秒、服务器可见全部 CPU、约 1 TB 内存上限的 Phase 2+3 协议生成真实标签；
 5. 在相同训练、验证和外部测试集上训练七种成本代理；
 6. 保存组级预测、完整分区求和预测、分层指标、检查点和运行环境；
 7. 把整个运行目录打包为 `tar.gz`。
@@ -22,7 +22,7 @@
 
 - `datasets/nyc_1024.graphml`：固定 Manhattan 1K 路网。
 
-正式脚本默认重新生成训练/验证和测试两批数据，确保二者都使用无时间上限、固定单线程、约 1 TB 进程内存上限的同一标签协议。旧历史 NPZ 使用过不同的时限或线程协议，不会默认混入正式结果。
+正式脚本默认重新生成训练/验证和测试两批数据，确保二者都使用 300 秒时限、相同 worker 数、相同随机种子和约 1 TB 进程内存上限。脚本通过 `nproc` 读取当前进程可见 CPU；在128核服务器上，每个 CP-SAT 仓库组会使用128个 worker。不同协议的旧 NPZ 不会混入正式结果。
 
 七篇论文原仓库不需要同时放进本实验目录，也不需要逐个激活七个 Conda 环境。正式统一实验只使用 `MA-FSTSP-reproduce` 的主环境；七个原环境只用于核对作者代码。
 
@@ -32,20 +32,22 @@
 
 ```bash
 conda activate MA-FSTSP
-bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
+bash scripts/run_all_cost_surrogate_experiments_linux.sh 261129-seven-cost-surrogate-128c
 ```
+
+旧的 `261128-seven-cost-surrogate` 使用“单线程、无时限”协议，不能在新协议下继续复用。保留旧目录作为诊断证据，并使用上面的新运行编号重新开始。生成器会核对续跑清单，发现 worker 数、时限或采样身份变化时直接拒绝混合。
 
 脚本不安装依赖。服务器总内存按 2 TB 计算，默认同时设置 Linux 进程地址空间和 OR-Tools 内部上限为 `1,000,000 MB`，给操作系统、文件缓存和其他进程保留接近一半空间。默认使用 CPU；如主环境和服务器 GPU 均已正确配置，可显式指定：
 
 ```bash
-DEVICE=cuda bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
+DEVICE=cuda bash scripts/run_all_cost_surrogate_experiments_linux.sh 261129-seven-cost-surrogate-128c
 ```
 
 如服务器同时还运行其他大任务，可进一步降低上限：
 
 ```bash
 PROCESS_MEMORY_LIMIT_MB=750000 \
-bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
+bash scripts/run_all_cost_surrogate_experiments_linux.sh 261129-seven-cost-surrogate-128c
 ```
 
 中断后使用完全相同的命令继续。不要更换运行身份，否则会创建另一批结果。
@@ -55,7 +57,7 @@ bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surro
 ```bash
 HISTORY_DIR=/data/ma-fstsp/train_history \
 PYTHON_BIN=/opt/conda/envs/MA-FSTSP/bin/python \
-bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
+bash scripts/run_all_cost_surrogate_experiments_linux.sh 261129-seven-cost-surrogate-128c
 ```
 
 已有协议一致的训练集与外部测试集、不希望重新生成时：
@@ -64,17 +66,17 @@ bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surro
 GENERATE_TRAINING=0 \
 GENERATE_HELDOUT=0 \
 HISTORY_DIR=/data/ma-fstsp/training_data \
-bash scripts/run_all_cost_surrogate_experiments_linux.sh 261128-seven-cost-surrogate
+bash scripts/run_all_cost_surrogate_experiments_linux.sh 261129-seven-cost-surrogate-128c
 ```
 
 此时训练 NPZ 必须位于 `HISTORY_DIR`，外部测试 NPZ 必须已位于
-`results/261128-seven-cost-surrogate/heldout_data/`。如果两个目录都含有
+`results/261129-seven-cost-surrogate-128c/heldout_data/`。如果两个目录都含有
 `dataset_manifest.json`，基准程序会核对 Phase 2+3 标签协议并拒绝混用不同协议。
 
 ## 结果结构
 
 ```text
-results/261128-seven-cost-surrogate/
+results/261129-seven-cost-surrogate-128c/
 ├── run.log
 ├── training_data/
 │   ├── dataset_manifest.json
@@ -97,11 +99,11 @@ results/261128-seven-cost-surrogate/
 同级还会生成：
 
 ```text
-results/261128-seven-cost-surrogate.tar.gz
+results/261129-seven-cost-surrogate-128c.tar.gz
 ```
 
 下载时优先复制该压缩包。解压后可把整个目录放到本地
-`results/服务器运行结果下载/261128-seven-cost-surrogate/`，再进行统一分析。
+`results/服务器运行结果下载/261129-seven-cost-surrogate-128c/`，再进行统一分析。
 
 ## 结果解释边界
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import gc
+import json
+import os
 import platform
 import sys
 import time
@@ -36,10 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--seed', type=int, default=261128)
     parser.add_argument('--solver-seed', type=int, default=261123)
     parser.add_argument('--run-prefix', default='heldout')
-    parser.add_argument('--set-tsp-time-limit', type=float, default=0.0)
+    parser.add_argument('--set-tsp-time-limit', type=float, default=300.0)
     parser.add_argument('--max-memory-mb', type=int, default=1_000_000)
     parser.add_argument('--relative-gap', type=float, default=1e-4)
-    parser.add_argument('--num-search-workers', type=int, default=1)
+    parser.add_argument('--num-search-workers', type=int, default=max(os.cpu_count() or 1, 1))
     parser.add_argument('--resume', action='store_true')
     return parser
 
@@ -61,7 +63,7 @@ def peak_memory_mb() -> float | None:
 def configure_solver_protocol(args) -> dict:
     """配置统一 Phase 2 协议；输入命令行参数，输出可写入清单的协议字典。"""
 
-    # 正式服务器实验取消时间限制，但保留进程级与求解器级内存保护。
+    # 正数设置固定时限；仅在显式传入非正数时取消时限，并始终保留内存保护。
     MultiAgentFlyingSidekickTSP.SET_TSP_TIME_LIMIT_SECONDS = (
         None if args.set_tsp_time_limit <= 0 else float(args.set_tsp_time_limit)
     )
@@ -90,6 +92,29 @@ def result_file_is_complete(path: Path) -> bool:
             return required.issubset(data.files) and len(np.asarray(data['stsp_cost'])) == 1
     except (OSError, ValueError, KeyError):
         return False
+
+
+def validate_resume_manifest(previous: dict | None, expected: dict) -> None:
+    """核对续跑协议；输入旧清单和本次配置，协议或数据身份变化时拒绝混合结果。"""
+
+    if previous is None:
+        return
+    compared_fields = (
+        'graph_path',
+        'customer_sizes',
+        'instances_per_size',
+        'sampling_seed',
+        'run_prefix',
+        'solver_protocol',
+    )
+    mismatches = [
+        field for field in compared_fields
+        if previous.get(field) != expected.get(field)
+    ]
+    if mismatches:
+        raise ValueError(
+            f'续跑配置与已有数据不一致：{mismatches}。请使用新的运行编号和输出目录。'
+        )
 
 
 def save_single_instance(
@@ -138,6 +163,7 @@ def main(argv=None) -> dict:
         'customer_sizes': list(args.customer_sizes),
         'instances_per_size': args.instances_per_size,
         'sampling_seed': args.seed,
+        'run_prefix': args.run_prefix,
         'solver_protocol': protocol,
         'environment': {
             'python': platform.python_version(),
@@ -149,6 +175,11 @@ def main(argv=None) -> dict:
         'completed_files': [],
         'current': None,
     }
+    previous_manifest = None
+    if args.resume and manifest_path.exists():
+        with manifest_path.open('r', encoding='utf-8') as handle:
+            previous_manifest = json.load(handle)
+    validate_resume_manifest(previous_manifest, manifest)
     _write_json(manifest_path, manifest)
 
     graph, distance, distance_stats = prepare_manhattan_road_network(args.graph_path)

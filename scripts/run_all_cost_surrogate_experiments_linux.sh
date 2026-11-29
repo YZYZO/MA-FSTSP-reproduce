@@ -8,7 +8,7 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PROJECT_ROOT}"
 
 # 第一个位置参数固定运行身份；中断后使用同一身份重跑即可自动续跑。
-RUN_ID="${1:-261128-seven-cost-surrogate}"
+RUN_ID="${1:-261129-seven-cost-surrogate-128c}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 DEVICE="${DEVICE:-cpu}"
 RUN_TESTS="${RUN_TESTS:-1}"
@@ -19,6 +19,8 @@ TEST_INSTANCES_PER_SIZE="${TEST_INSTANCES_PER_SIZE:-50}"
 SEED="${SEED:-261128}"
 TEST_SEED="${TEST_SEED:-$((SEED + 1000000))}"
 SOLVER_SEED="${SOLVER_SEED:-261123}"
+SOLVER_WORKERS="${SOLVER_WORKERS:-$(nproc)}"
+SOLVER_TIME_LIMIT_SECONDS="${SOLVER_TIME_LIMIT_SECONDS:-300}"
 # 服务器总内存为 2 TB；默认只允许本流水线单进程使用约 1 TB。
 PROCESS_MEMORY_LIMIT_MB="${PROCESS_MEMORY_LIMIT_MB:-1000000}"
 GRAPH_PATH="${GRAPH_PATH:-${PROJECT_ROOT}/datasets/nyc_1024.graphml}"
@@ -51,6 +53,7 @@ echo "Python: ${PYTHON_BIN}"
 echo "训练历史: ${HISTORY_DIR}"
 echo "输出目录: ${OUTPUT_DIR}"
 echo "内存策略: 进程与 CP-SAT 上限均为 ${EFFECTIVE_MEMORY_LIMIT_MB} MB，并记录峰值内存。"
+echo "求解协议: ${SOLVER_WORKERS} 个 CP-SAT worker，每仓库组最多 ${SOLVER_TIME_LIMIT_SECONDS} 秒。"
 
 if [[ ! -f "${GRAPH_PATH}" ]]; then
   echo "缺少路网文件: ${GRAPH_PATH}" >&2
@@ -85,9 +88,9 @@ if [[ "${GENERATE_TRAINING}" == "1" ]]; then
     --seed "${SEED}" \
     --solver-seed "${SOLVER_SEED}" \
     --run-prefix "${RUN_ID}-train" \
-    --set-tsp-time-limit 0 \
+    --set-tsp-time-limit "${SOLVER_TIME_LIMIT_SECONDS}" \
     --max-memory-mb "${EFFECTIVE_MEMORY_LIMIT_MB}" \
-    --num-search-workers 1 \
+    --num-search-workers "${SOLVER_WORKERS}" \
     --resume
 fi
 
@@ -106,9 +109,9 @@ if [[ "${GENERATE_HELDOUT}" == "1" ]]; then
     --seed "${TEST_SEED}" \
     --solver-seed "${SOLVER_SEED}" \
     --run-prefix "${RUN_ID}-test" \
-    --set-tsp-time-limit 0 \
+    --set-tsp-time-limit "${SOLVER_TIME_LIMIT_SECONDS}" \
     --max-memory-mb "${EFFECTIVE_MEMORY_LIMIT_MB}" \
-    --num-search-workers 1 \
+    --num-search-workers "${SOLVER_WORKERS}" \
     --resume
 fi
 
