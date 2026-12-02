@@ -296,15 +296,28 @@ def _save_partition_result(
     temporary.replace(path)
 
 
+def _restore_instance_nodes(task: Mapping) -> tuple[np.ndarray, np.ndarray]:
+    """恢复求解器节点数组；输入进程任务，输出仓库和客户 NumPy 整数数组。
+
+    进程任务使用普通列表以便稳定序列化，但原项目 `mst_partition` 依赖
+    NumPy 逐元素比较，因此进入 `MultiAgentFlyingSidekickTSP` 前必须恢复数组类型。
+    """
+
+    depots = np.asarray(task['depots'], dtype=np.int64)
+    cities = np.asarray(task['cities'], dtype=np.int64)
+    return depots, cities
+
+
 def _solve_source_instance(task: Mapping) -> dict:
     """求解一个源客户实例的全部分区；输入可序列化任务，输出完成文件摘要。"""
 
     if _WORKER_GRAPH is None or _WORKER_DISTANCE is None:
         raise RuntimeError('标签子进程尚未初始化路网。')
+    depots, cities = _restore_instance_nodes(task)
     model = MultiAgentFlyingSidekickTSP(
         _WORKER_GRAPH,
-        task['depots'],
-        task['cities'],
+        depots,
+        cities,
         _WORKER_DISTANCE,
         3,
         theta=(0.5, 0.5),

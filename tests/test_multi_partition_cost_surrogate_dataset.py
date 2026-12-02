@@ -11,6 +11,7 @@ import networkx as nx
 
 from scripts.generate_multi_partition_cost_surrogate_dataset import (
     _result_file_is_complete,
+    _restore_instance_nodes,
     _save_partition_result,
     _validate_resume_manifest,
     generate_partition_assignments,
@@ -75,6 +76,17 @@ class MultiPartitionDatasetTest(unittest.TestCase):
         for _, assignment in records:
             self.assertEqual(len(assignment), len(model.cities))
             self.assertTrue(np.all((assignment >= 0) & (assignment < len(model.depots))))
+
+    def test_process_task_restores_numpy_node_arrays(self):
+        """进程任务中的列表必须恢复为数组，满足 MST 分区的逐元素比较语义。"""
+
+        depots, cities = _restore_instance_nodes({
+            'depots': [1, 2, 3],
+            'cities': [10, 11, 12],
+        })
+        self.assertIsInstance(depots, np.ndarray)
+        self.assertIsInstance(cities, np.ndarray)
+        np.testing.assert_array_equal(np.where(depots == 2)[0], [1])
 
     def test_saved_partition_contains_multi_partition_identity(self):
         """保存结果应包含源实例、分区名称和组级真实成本字段。"""
