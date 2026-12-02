@@ -40,6 +40,11 @@ class GroupGraph:
     depot_node: int
     customer_nodes: tuple[int, ...]
     target_cost: float | None = None
+    # 解析锚点依次保存现有尺度、有向近邻巡回和对称道路 MST 成本。
+    anchor_features: np.ndarray | None = None
+    # 多分区数据中，多个 partition 共用同一个源客户实例身份。
+    source_instance_id: str | None = None
+    partition_name: str = 'mst'
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,9 @@ class HistoricalInstance:
     drone_limit: float
     drone_speed: float
     theta: tuple[float, float]
+    # `instance_id` 标识具体分区，`source_instance_id` 用于无泄漏切分与统计聚类。
+    source_instance_id: str | None = None
+    partition_name: str = 'mst'
 
 
 class GroupFeatureBuilder:
@@ -105,6 +113,43 @@ class GroupFeatureBuilder:
 
         return np.asarray(self.graph.nodes[node]['pos'], dtype=np.float32)
 
+    @staticmethod
+    def _directed_nearest_neighbor_cost(truck: np.ndarray) -> float:
+        """计算有向近邻巡回锚点；输入含仓库的距离矩阵，输出闭合巡回成本。"""
+
+        if len(truck) <= 1:
+            return 1e-6
+        current = 0
+        unvisited = set(range(1, len(truck)))
+        total = 0.0
+        while unvisited:
+            next_node = min(unvisited, key=lambda node: (truck[current, node], node))
+            total += float(truck[current, next_node])
+            current = next_node
+            unvisited.remove(next_node)
+        total += float(truck[current, 0])
+        return max(total, 1e-6)
+
+    @staticmethod
+    def _symmetric_mst_cost(truck: np.ndarray) -> float:
+        """计算道路 MST 锚点；输入有向距离矩阵，输出正反向均值图的 MST 成本。"""
+
+        node_count = len(truck)
+        if node_count <= 1:
+            return 1e-6
+        symmetric = 0.5 * (truck + truck.T)
+        selected = np.zeros(node_count, dtype=bool)
+        selected[0] = True
+        best_edges = symmetric[0].astype(float).copy()
+        total = 0.0
+        for _ in range(node_count - 1):
+            candidates = np.where(selected, np.inf, best_edges)
+            next_node = int(np.argmin(candidates))
+            total += float(candidates[next_node])
+            selected[next_node] = True
+            best_edges = np.minimum(best_edges, symmetric[next_node])
+        return max(total, 1e-6)
+
     def build(
         self,
         depot_index: int,
@@ -114,6 +159,8 @@ class GroupFeatureBuilder:
         instance_id: str = '',
         target_cost: float | None = None,
         boundary_sizes: Sequence[int] | None = None,
+        source_instance_id: str | None = None,
+        partition_name: str = 'mst',
     ) -> GroupGraph:
         """
         构造一个仓库客户组的稠密有向图特征。
@@ -173,8 +220,16 @@ class GroupFeatureBuilder:
         edge_features[:, :, 2] = drone / distance_scale
         edge_features[:, :, 3] = (truck - truck.T) / distance_scale
 
-        # 沿用 GANCP 的“空间尺度 × 节点数”标签归一化思想。
+        # 三类锚点分别覆盖旧尺度、道路巡回上界式代理和连通骨架成本。
         cost_scale = distance_scale * max(node_count, 1)
+        anchor_features = np.asarray(
+            [
+                cost_scale,
+                self._directed_nearest_neighbor_cost(truck),
+                self._symmetric_mst_cost(truck),
+            ],
+            dtype=np.float32,
+        )
         return GroupGraph(
             node_features=node_features,
             edge_features=edge_features,
@@ -184,6 +239,9 @@ class GroupFeatureBuilder:
             depot_node=int(depot_node),
             customer_nodes=customers,
             target_cost=None if target_cost is None else float(target_cost),
+            anchor_features=anchor_features,
+            source_instance_id=source_instance_id or instance_id,
+            partition_name=str(partition_name),
         )
 
 
@@ -224,8 +282,29 @@ def load_historical_group_graphs(
             drone_speed = float(np.asarray(data['drone_speed']).item())
             theta = tuple(float(value) for value in np.asarray(data['theta']).reshape(-1))
 
+            # 新多分区数据显式保存源实例和分区名称；旧文件继续使用原有身份规则。
+            source_ids = (
+                np.asarray(data['source_instance_ids']).reshape(-1)
+                if 'source_instance_ids' in data.files else None
+            )
+            partition_names = (
+                np.asarray(data['partition_names']).reshape(-1)
+                if 'partition_names' in data.files else None
+            )
+
             for row_index in range(len(depots_array)):
-                instance_id = f'{result_file.stem}__{row_index:04d}'
+                source_instance_id = (
+                    str(source_ids[row_index])
+                    if source_ids is not None else f'{result_file.stem}__{row_index:04d}'
+                )
+                partition_name = (
+                    str(partition_names[row_index])
+                    if partition_names is not None else 'mst'
+                )
+                instance_id = (
+                    f'{source_instance_id}::{partition_name}'
+                    if source_ids is not None else source_instance_id
+                )
                 depots = tuple(int(node) for node in depots_array[row_index])
                 cities = tuple(int(node) for node in cities_array[row_index])
                 city_to_index = {node: index for index, node in enumerate(cities)}
@@ -249,6 +328,8 @@ def load_historical_group_graphs(
                         instance_id=instance_id,
                         target_cost=phase_costs[row_index, depot_index],
                         boundary_sizes=sizes,
+                        source_instance_id=source_instance_id,
+                        partition_name=partition_name,
                     )
                     samples.append(sample)
 
@@ -265,6 +346,8 @@ def load_historical_group_graphs(
                     drone_limit=drone_limit,
                     drone_speed=drone_speed,
                     theta=(theta[0], theta[1]),
+                    source_instance_id=source_instance_id,
+                    partition_name=partition_name,
                 )
     return samples, instances
 
@@ -284,22 +367,32 @@ def split_instance_ids(
     """
 
     rng = random.Random(seed)
-    by_size: dict[int, list[str]] = {}
+    # 先按源客户实例聚类，保证同一客户集合的多个分区不会跨集合泄漏。
+    cluster_members: dict[str, list[str]] = {}
+    cluster_sizes: dict[str, int] = {}
     for instance_id, instance in instances.items():
-        by_size.setdefault(len(instance.cities), []).append(instance_id)
+        source_id = instance.source_instance_id or instance_id
+        cluster_members.setdefault(source_id, []).append(instance_id)
+        cluster_sizes[source_id] = len(instance.cities)
+    by_size: dict[int, list[str]] = {}
+    for source_id, customer_size in cluster_sizes.items():
+        by_size.setdefault(customer_size, []).append(source_id)
 
     split = {'train': set(), 'validation': set(), 'test': set()}
-    for instance_ids in by_size.values():
-        instance_ids = sorted(instance_ids)
-        rng.shuffle(instance_ids)
-        count = len(instance_ids)
+    for source_ids in by_size.values():
+        source_ids = sorted(source_ids)
+        rng.shuffle(source_ids)
+        count = len(source_ids)
         test_count = max(1, round(count * test_fraction))
         validation_count = max(1, round(count * validation_fraction))
         test_end = test_count
         validation_end = min(count, test_end + validation_count)
-        split['test'].update(instance_ids[:test_end])
-        split['validation'].update(instance_ids[test_end:validation_end])
-        split['train'].update(instance_ids[validation_end:])
+        for source_id in source_ids[:test_end]:
+            split['test'].update(cluster_members[source_id])
+        for source_id in source_ids[test_end:validation_end]:
+            split['validation'].update(cluster_members[source_id])
+        for source_id in source_ids[validation_end:]:
+            split['train'].update(cluster_members[source_id])
     return split
 
 
@@ -344,6 +437,7 @@ def collate_group_graphs(samples: Sequence[GroupGraph]) -> dict[str, torch.Tenso
     node_mask = torch.zeros(batch_size, max_nodes, dtype=torch.bool)
     targets = torch.zeros(batch_size, dtype=torch.float32)
     scales = torch.zeros(batch_size, dtype=torch.float32)
+    anchor_features = torch.zeros(batch_size, 3, dtype=torch.float32)
 
     for batch_index, sample in enumerate(samples):
         node_count = sample.node_features.shape[0]
@@ -351,6 +445,13 @@ def collate_group_graphs(samples: Sequence[GroupGraph]) -> dict[str, torch.Tenso
         edge_features[batch_index, :node_count, :node_count] = torch.from_numpy(sample.edge_features)
         node_mask[batch_index, :node_count] = True
         scales[batch_index] = sample.cost_scale
+        anchors = sample.anchor_features
+        if anchors is None:
+            anchors = np.asarray(
+                [sample.cost_scale, sample.cost_scale, sample.cost_scale],
+                dtype=np.float32,
+            )
+        anchor_features[batch_index] = torch.as_tensor(anchors, dtype=torch.float32)
         if sample.target_cost is not None:
             targets[batch_index] = sample.target_cost / sample.cost_scale
 
@@ -360,6 +461,7 @@ def collate_group_graphs(samples: Sequence[GroupGraph]) -> dict[str, torch.Tenso
         'node_mask': node_mask,
         'targets': targets,
         'scales': scales,
+        'anchor_features': anchor_features,
         'samples': list(samples),
     }
 

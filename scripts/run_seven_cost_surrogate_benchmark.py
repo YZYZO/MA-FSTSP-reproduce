@@ -176,16 +176,25 @@ def _stratified_train_validation_split(
     """按客户规模划分训练与验证实例；输入实例和比例，输出无泄漏身份集合。"""
 
     rng = random.Random(seed)
-    by_size: dict[int, list[str]] = {}
+    # 一个源客户实例可以产生多个分区；切分时必须把这些分区作为同一簇处理。
+    cluster_members: dict[str, list[str]] = {}
+    cluster_sizes: dict[str, int] = {}
     for instance_id, instance in instances.items():
-        by_size.setdefault(len(instance.cities), []).append(instance_id)
+        source_id = instance.source_instance_id or instance_id
+        cluster_members.setdefault(source_id, []).append(instance_id)
+        cluster_sizes[source_id] = len(instance.cities)
+    by_size: dict[int, list[str]] = {}
+    for source_id, customer_size in cluster_sizes.items():
+        by_size.setdefault(customer_size, []).append(source_id)
     split = {'train': set(), 'validation': set(), 'test': set()}
-    for instance_ids in by_size.values():
-        shuffled = sorted(instance_ids)
+    for source_ids in by_size.values():
+        shuffled = sorted(source_ids)
         rng.shuffle(shuffled)
         validation_count = max(1, round(len(shuffled) * validation_fraction))
-        split['validation'].update(shuffled[:validation_count])
-        split['train'].update(shuffled[validation_count:])
+        for source_id in shuffled[:validation_count]:
+            split['validation'].update(cluster_members[source_id])
+        for source_id in shuffled[validation_count:]:
+            split['train'].update(cluster_members[source_id])
     return split
 
 
@@ -196,11 +205,19 @@ def namespace_external_test_data(
     """为外部测试批次添加身份前缀；输入原样本，输出不会与训练历史冲突的数据。"""
 
     renamed_instances = {
-        f'test::{instance_id}': replace(instance, instance_id=f'test::{instance_id}')
+        f'test::{instance_id}': replace(
+            instance,
+            instance_id=f'test::{instance_id}',
+            source_instance_id=f'test::{instance.source_instance_id or instance_id}',
+        )
         for instance_id, instance in instances.items()
     }
     renamed_samples = [
-        replace(sample, instance_id=f'test::{sample.instance_id}')
+        replace(
+            sample,
+            instance_id=f'test::{sample.instance_id}',
+            source_instance_id=f'test::{sample.source_instance_id or sample.instance_id}',
+        )
         for sample in samples
     ]
     return renamed_samples, renamed_instances
@@ -263,10 +280,16 @@ def split_counts(
             ids = {item for item in instance_ids if len(instances[item].cities) == customer_size}
             by_size[str(customer_size)] = {
                 'instance_count': len(ids),
+                'source_instance_count': len({
+                    instances[item].source_instance_id or item for item in ids
+                }),
                 'group_sample_count': sum(sample.instance_id in ids for sample in samples),
             }
         report[split_name] = {
             'instance_count': len(instance_ids),
+            'source_instance_count': len({
+                instances[item].source_instance_id or item for item in instance_ids
+            }),
             'group_sample_count': sum(sample.instance_id in instance_ids for sample in samples),
             'by_customer_size': by_size,
         }
@@ -314,6 +337,8 @@ def group_prediction_rows(
         actual = float(sample.target_cost)
         rows.append({
             'instance_id': sample.instance_id,
+            'source_instance_id': sample.source_instance_id or sample.instance_id,
+            'partition_name': sample.partition_name,
             'customer_size': len(instances[sample.instance_id].cities),
             'depot_index': sample.depot_index,
             'depot_node': sample.depot_node,
@@ -333,6 +358,8 @@ def aggregate_partition_rows(group_rows: Sequence[dict]) -> list[dict]:
     for row in group_rows:
         record = aggregates.setdefault(row['instance_id'], {
             'instance_id': row['instance_id'],
+            'source_instance_id': row.get('source_instance_id', row['instance_id']),
+            'partition_name': row.get('partition_name', 'mst'),
             'customer_size': row['customer_size'],
             'nonempty_group_count': 0,
             'actual_cost': 0.0,
@@ -397,16 +424,34 @@ def evaluate_prediction_rows(group_rows: Sequence[dict], partition_rows: Sequenc
         ]
         if rows:
             group_by_bin[label] = metrics(rows)
+    partition_names = sorted({
+        str(row.get('partition_name', 'mst')) for row in partition_rows
+    })
+    group_by_partition = {
+        name: metrics([
+            row for row in group_rows if str(row.get('partition_name', 'mst')) == name
+        ])
+        for name in partition_names
+    }
+    partition_by_name = {
+        name: metrics([
+            row for row in partition_rows
+            if str(row.get('partition_name', 'mst')) == name
+        ])
+        for name in partition_names
+    }
     return {
         'group': {
             'overall': metrics(group_rows),
             'by_customer_size': group_by_size,
             'by_group_customer_count': group_by_bin,
+            'by_partition_name': group_by_partition,
             'within_instance_spearman': _within_instance_spearman(group_rows),
         },
         'partition_sum': {
             'overall': metrics(partition_rows),
             'by_customer_size': partition_by_size,
+            'by_partition_name': partition_by_name,
         },
     }
 
@@ -544,12 +589,20 @@ def write_summary(path: Path, report: dict) -> None:
             f"{format_number(partition['wape_percent'])}% | "
             f"{format_number(result['training']['elapsed_seconds'], 1)} |"
         )
+    if report['data']['single_partition_per_instance']:
+        boundary_text = (
+            '当前数据每个源客户实例只包含一个分区，因此本报告主要比较普通成本预测可靠性。'
+        )
+    else:
+        boundary_text = (
+            '当前数据包含同一源客户实例的多种分区，可同时检验跨分区绝对成本预测；'
+            '源实例级切分保证这些分区不会跨训练、验证和测试集合。'
+        )
     lines.extend([
         '',
         '## 结论边界',
         '',
-        '当前数据每个完整实例只包含一个 MST 分区，因此本报告可以比较普通成本预测可靠性，'
-        '但不能代替“同一实例多个候选分区”的排序实验。后续强化学习或搜索产生的新分区仍需单独复核。',
+        boundary_text,
         '',
     ])
     path.write_text('\n'.join(lines), encoding='utf-8')
@@ -618,9 +671,14 @@ def main(argv=None) -> dict:
         split = limit_split_for_quick_run(split, all_instances)
     counts = split_counts(split, all_instances, all_samples)
     for customer_size in args.customer_sizes:
-        count = counts['test']['by_customer_size'].get(str(customer_size), {}).get(
-            'instance_count', 0
-        )
+        size_ids = {
+            instance_id for instance_id in split['test']
+            if len(all_instances[instance_id].cities) == customer_size
+        }
+        count = len({
+            all_instances[instance_id].source_instance_id or instance_id
+            for instance_id in size_ids
+        })
         if count < args.minimum_test_instances_per_size:
             raise ValueError(
                 f'{customer_size} 客户测试实例只有 {count} 个，低于要求的 '
@@ -646,7 +704,17 @@ def main(argv=None) -> dict:
             'customer_sizes': list(args.customer_sizes),
             'split_seed': args.seed,
             'split_counts': counts,
-            'single_partition_per_instance': True,
+            'single_partition_per_instance': all(
+                len({
+                    instance.partition_name
+                    for instance in all_instances.values()
+                    if (instance.source_instance_id or instance.instance_id) == source_id
+                }) == 1
+                for source_id in {
+                    instance.source_instance_id or instance.instance_id
+                    for instance in all_instances.values()
+                }
+            ),
             'input_files': [
                 {'path': str(path), 'sha256': sha256_file(path)} for path in input_files
             ],
