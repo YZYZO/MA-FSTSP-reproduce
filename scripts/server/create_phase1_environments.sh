@@ -65,8 +65,7 @@ create_from_yaml() {
     if [[ -x "${python_path}" ]]; then
         run_without_proxy "${CONDA_EXE_PATH}" env update \
             --name "${environment_name}" \
-            --file "${yaml_path}" \
-            --yes
+            --file "${yaml_path}"
     else
         run_without_proxy "${CONDA_EXE_PATH}" env create \
             --file "${yaml_path}" \
