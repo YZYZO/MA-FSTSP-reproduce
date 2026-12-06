@@ -224,7 +224,9 @@ install_method() {
             ;;
         ncc)
             create_python_environment "${environment_name}" 3.9
-            pip_install "${environment_name}" setuptools==63.4.1 wheel==0.37.1
+            # Lightning 1.8.3 的历史元数据包含新版 pip 拒绝的通配版本写法。
+            pip_install "${environment_name}" \
+                pip==24.0 setuptools==63.4.1 wheel==0.37.1
             pip_install "${environment_name}" \
                 --extra-index-url https://download.pytorch.org/whl/cu113 \
                 torch==1.11.0+cu113 torchvision==0.12.0+cu113

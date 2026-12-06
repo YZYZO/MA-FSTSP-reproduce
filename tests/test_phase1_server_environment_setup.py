@@ -47,6 +47,12 @@ class Phase1ServerEnvironmentSetupTest(unittest.TestCase):
         self.assertNotIn("train.py", self.script)
         self.assertNotIn("rm -rf", self.script)
 
+    def test_ncc_uses_pip_compatible_with_legacy_lightning_metadata(self) -> None:
+        """NCC 必须使用能接受 Lightning 1.8.3 历史元数据的 pip 版本。"""
+
+        self.assertIn("pip==24.0", self.script)
+        self.assertIn("pytorch-lightning==1.8.3.post1", self.script)
+
 
 if __name__ == "__main__":
     unittest.main()
