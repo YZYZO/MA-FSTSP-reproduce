@@ -200,8 +200,12 @@ install_method() {
     esac
 
     if environment_is_ready "${environment_name}"; then
-        echo "[跳过] ${method_key}：环境已经安装并验证"
-        return
+        # 完成标记只能说明过去成功过；先复核，防止后续包操作造成环境状态漂移。
+        if verify_environment "${method_key}" "${environment_name}" "${repository_path}"; then
+            echo "[跳过] ${method_key}：环境已经安装并再次验证"
+            return
+        fi
+        echo "[修复] ${method_key}：完成标记存在，但当前导入检查失败"
     fi
 
     echo "[开始] ${method_key} -> ${environment_name}"

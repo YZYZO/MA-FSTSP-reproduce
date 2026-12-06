@@ -40,9 +40,14 @@ class Phase1ServerEnvironmentSetupTest(unittest.TestCase):
         self.assertNotIn("cu130", self.script)
 
     def test_installer_is_resumable_and_does_not_start_training(self) -> None:
-        """安装器必须以完成标记续跑，且不得意外启动论文训练。"""
+        """安装器必须复核完成标记后续跑，且不得意外启动论文训练。"""
 
         self.assertIn(".mafstsp_phase1_ready", self.script)
+        self.assertIn(
+            'if verify_environment "${method_key}" "${environment_name}" "${repository_path}"',
+            self.script,
+        )
+        self.assertIn("完成标记存在，但当前导入检查失败", self.script)
         self.assertIn("PIP_NO_CACHE_DIR=1", self.script)
         self.assertNotIn("train.py", self.script)
         self.assertNotIn("rm -rf", self.script)
