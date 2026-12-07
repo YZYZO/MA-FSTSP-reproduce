@@ -86,8 +86,8 @@ if [[ ! -f "${GLOP_CHECKPOINT}" ]]; then
         run_without_proxy "${CONDA_ROOT}/envs/glop/bin/python" -m pip install --quiet gdown
     retry_command GLOP-weight \
         run_without_proxy "${CONDA_ROOT}/envs/glop/bin/python" -m gdown \
-        --fuzzy 'https://drive.google.com/file/d/1u9-GVTMRux3rWGcbipSqyTyBx_V8pm9G/view?usp=sharing' \
-        --output "${DEV_ROOT}/GLOP/pretrained.zip"
+        'https://drive.google.com/uc?id=1u9-GVTMRux3rWGcbipSqyTyBx_V8pm9G' \
+        -O "${DEV_ROOT}/GLOP/pretrained.zip"
     "${CONDA_ROOT}/envs/glop/bin/python" -m zipfile -e \
         "${DEV_ROOT}/GLOP/pretrained.zip" "${DEV_ROOT}/GLOP"
 fi

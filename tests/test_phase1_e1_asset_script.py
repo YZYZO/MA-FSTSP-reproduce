@@ -29,6 +29,16 @@ class Phase1E1AssetScriptTest(unittest.TestCase):
         self.assertIn('retry_command()', content)
         self.assertNotIn('sparse-checkout add', content)
 
+    def test_glop_download_supports_old_gdown_cli(self) -> None:
+        """GLOP 应使用旧版也支持的直接链接，不依赖较新的 fuzzy 参数。"""
+
+        content = ASSET_SCRIPT.read_text(encoding='utf-8')
+        self.assertIn(
+            'https://drive.google.com/uc?id=1u9-GVTMRux3rWGcbipSqyTyBx_V8pm9G',
+            content,
+        )
+        self.assertNotIn('--fuzzy', content)
+
 
 if __name__ == '__main__':
     unittest.main()
