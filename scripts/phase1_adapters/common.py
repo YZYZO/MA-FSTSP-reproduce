@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import random
 import time
@@ -86,6 +87,143 @@ def normalize_distance_matrix(distance_matrix):
     if scale <= 0:
         scale = 1.0
     return matrix / scale, scale
+
+
+def split_depot_delimited_routes(sequence, depot_token=0):
+    """
+    将单仓库 CVRP 解码序列切分为若干客户簇。
+
+    输入：包含重复仓库标记的节点序列，以及仓库标记值。
+    输出：按出现顺序排列的非空客户下标列表。
+    逻辑：每次遇到仓库标记结束当前路线；首尾连续仓库不会产生空簇。
+    """
+
+    routes = []
+    current = []
+    for node in sequence:
+        node = int(node)
+        if node == int(depot_token):
+            if current:
+                routes.append(current)
+                current = []
+        else:
+            current.append(node)
+    if current:
+        routes.append(current)
+    return routes
+
+
+def balance_route_count(routes, group_count):
+    """
+    将论文解码器给出的路线数确定性整理为指定簇数。
+
+    输入：客户下标路线列表和目标簇数。
+    输出：恰含 group_count 个簇且客户集合不变的路线列表。
+    逻辑：路线过多时把最小簇并入当前最小簇；路线不足时反复二分最大簇。
+    """
+
+    groups = [list(route) for route in routes if route]
+    while len(groups) > group_count:
+        smallest_index = min(range(len(groups)), key=lambda index: len(groups[index]))
+        smallest = groups.pop(smallest_index)
+        target_index = min(range(len(groups)), key=lambda index: len(groups[index]))
+        groups[target_index].extend(smallest)
+    while len(groups) < group_count:
+        largest_index = max(range(len(groups)), key=lambda index: len(groups[index]))
+        largest = groups.pop(largest_index)
+        cut = max(1, len(largest) // 2)
+        groups.insert(largest_index, largest[:cut])
+        groups.insert(largest_index + 1, largest[cut:])
+    return groups
+
+
+def match_groups_to_depots(groups, instance, customer_index_base=0):
+    """
+    用真实有向道路往返代价把无标签客户簇匹配到五个仓库。
+
+    输入：客户簇、统一实例，以及簇内客户下标的起始编号。
+    输出：按原客户顺序排列的仓库下标，以及采用的簇到仓库映射。
+    逻辑：枚举至多 5! 个一一映射，最小化每个簇客户与对应仓库的双向道路代价和。
+    """
+
+    depot_count = int(instance['depot_count'])
+    if len(groups) != depot_count:
+        raise ValueError('客户簇数量必须与仓库数量一致。')
+    truck_distance = np.asarray(instance['truck_distance'], dtype=np.float64)
+    costs = np.zeros((len(groups), depot_count), dtype=np.float64)
+    for group_index, group in enumerate(groups):
+        customer_indices = [int(value) - int(customer_index_base) for value in group]
+        node_indices = [depot_count + value for value in customer_indices]
+        for depot_index in range(depot_count):
+            costs[group_index, depot_index] = sum(
+                truck_distance[depot_index, node_index]
+                + truck_distance[node_index, depot_index]
+                for node_index in node_indices
+            )
+
+    best_permutation = min(
+        itertools.permutations(range(depot_count)),
+        key=lambda permutation: sum(
+            costs[group_index, depot_index]
+            for group_index, depot_index in enumerate(permutation)
+        ),
+    )
+    assignment = np.full(
+        len(instance['coordinates']) - depot_count,
+        -1,
+        dtype=np.int64,
+    )
+    for group_index, depot_index in enumerate(best_permutation):
+        for value in groups[group_index]:
+            assignment[int(value) - int(customer_index_base)] = int(depot_index)
+    if np.any(assignment < 0):
+        raise RuntimeError('簇到仓库转换没有覆盖全部客户。')
+    return assignment.tolist(), [int(value) for value in best_permutation]
+
+
+def assignment_from_multidepot_sequence(sequence, depot_count, customer_count):
+    """
+    从多仓库路径序列恢复每个客户的出发仓库。
+
+    输入：包含仓库和客户节点的路径、仓库数与客户数。
+    输出：按客户原顺序排列的仓库下标。
+    逻辑：扫描路径并记住最近一次仓库节点；客户节点归属于该仓库。
+    """
+
+    assignment = np.full(int(customer_count), -1, dtype=np.int64)
+    current_depot = 0
+    for node in sequence:
+        node = int(node)
+        if node < int(depot_count):
+            current_depot = node
+        else:
+            customer_index = node - int(depot_count)
+            if 0 <= customer_index < int(customer_count):
+                assignment[customer_index] = current_depot
+    if np.any(assignment < 0):
+        raise RuntimeError('多仓库序列没有覆盖全部客户。')
+    return assignment.tolist()
+
+
+def assignment_from_parallel_actions(actions, depot_count, customer_count):
+    """
+    从并行多智能体动作张量恢复客户归属。
+
+    输入：形状为 [智能体, 解码步] 的动作，以及仓库数和客户数。
+    输出：按客户原顺序排列的智能体/仓库下标。
+    逻辑：动作中小于仓库数的是仓库占位符，其余节点只会被一个智能体首次服务。
+    """
+
+    action_array = np.asarray(actions, dtype=np.int64)
+    assignment = np.full(int(customer_count), -1, dtype=np.int64)
+    for agent_index in range(min(int(depot_count), action_array.shape[0])):
+        for node in action_array[agent_index].reshape(-1):
+            customer_index = int(node) - int(depot_count)
+            if 0 <= customer_index < int(customer_count):
+                assignment[customer_index] = agent_index
+    if np.any(assignment < 0):
+        raise RuntimeError('并行动作没有覆盖全部客户。')
+    return assignment.tolist()
 
 
 def seed_everything(seed):

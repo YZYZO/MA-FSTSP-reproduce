@@ -406,20 +406,27 @@ def build_adapter_command(
     逻辑：每个方法使用自己的 Conda Python，但共享同一种文件协议。
     """
 
+    # 子进程工作目录会切换到论文仓库，因此跨进程文件路径必须在此处绝对化。
+    # absolute() 保留 Windows 临时目录可能使用的 8.3 路径表示，同时消除相对路径。
+    absolute_dev_root = Path(dev_root).absolute()
+    absolute_conda_root = Path(conda_root).absolute()
+    absolute_adapter_root = Path(adapter_root).absolute()
+    absolute_instance_path = Path(instance_path).absolute()
+    absolute_output_path = Path(output_path).absolute()
     command = [
-        str(resolve_conda_python(conda_root, method.conda_environment)),
-        str(Path(adapter_root) / method.adapter_file),
+        str(resolve_conda_python(absolute_conda_root, method.conda_environment)),
+        str(absolute_adapter_root / method.adapter_file),
         '--paper-root',
-        str(Path(dev_root) / method.repository),
+        str(absolute_dev_root / method.repository),
         '--instance',
-        str(Path(instance_path)),
+        str(absolute_instance_path),
         '--output',
-        str(Path(output_path)),
+        str(absolute_output_path),
         '--seed',
         str(int(seed)),
     ]
     if checkpoint is not None:
-        command.extend(['--checkpoint', str(Path(checkpoint))])
+        command.extend(['--checkpoint', str(Path(checkpoint).absolute())])
     return command
 
 
@@ -455,7 +462,7 @@ def run_method_adapter(
     逻辑：标准输出与错误输出分别落盘，便于批量实验中定位单篇论文失败原因。
     """
 
-    result_directory = Path(result_directory)
+    result_directory = Path(result_directory).absolute()
     result_directory.mkdir(parents=True, exist_ok=True)
     prediction_path = result_directory / 'prediction.json'
     stdout_path = result_directory / 'stdout.log'
@@ -473,7 +480,7 @@ def run_method_adapter(
     started = time.perf_counter()
     completed = subprocess.run(
         command,
-        cwd=Path(dev_root) / method.repository,
+        cwd=Path(dev_root).absolute() / method.repository,
         text=True,
         capture_output=True,
         timeout=timeout_seconds,
