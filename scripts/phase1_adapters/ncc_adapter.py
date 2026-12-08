@@ -84,6 +84,9 @@ def run_adapter(args):
         opt_last_frac=0.25,
         opt_last_samples=1,
         opt_last_prio=True,
+        # 旧 NCC 在 CUDA 上构造了 CUDA generator，却用未指定 device 的 randperm；
+        # 固定簇轮转顺序可绕开该版本缺陷，并保持 E1 贪心推理完全确定。
+        permute_k=False,
     )
     with torch.inference_mode():
         result = method(x=coords, weights=weights, k=depot_count)
@@ -109,6 +112,7 @@ def run_adapter(args):
             'cluster_count': depot_count,
             'customer_weight': customer_weight,
             'capacity_slack': 0.01,
+            'cluster_cycle': 'fixed order for legacy CUDA compatibility',
             'group_to_depot': group_to_depot,
             'depot_alignment': 'minimum directed-road round-trip assignment',
             'uses_directed_truck_distance': 'only for deterministic group-to-depot alignment',

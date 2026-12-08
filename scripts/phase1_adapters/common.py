@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import itertools
 import json
 import random
@@ -224,6 +225,36 @@ def assignment_from_parallel_actions(actions, depot_count, customer_count):
     if np.any(assignment < 0):
         raise RuntimeError('并行动作没有覆盖全部客户。')
     return assignment.tolist()
+
+
+def load_trusted_lightning_checkpoint(model_class, checkpoint, **load_kwargs):
+    """
+    兼容 PyTorch 2.6 与旧 Lightning，加载来源可信的官方完整检查点。
+
+    输入：Lightning 模型类、检查点路径和 load_from_checkpoint 参数。
+    输出：恢复完成的 Lightning 模型。
+    逻辑：只在同步加载期间令 torch.load 使用 weights_only=False，随后立即恢复原函数；
+    这样既不会把参数误传给模型构造器，也不会影响同进程后续加载。
+    """
+
+    import torch
+
+    original_torch_load = torch.load
+    supports_weights_only = 'weights_only' in inspect.signature(torch.load).parameters
+    if not supports_weights_only:
+        return model_class.load_from_checkpoint(str(checkpoint), **load_kwargs)
+
+    def trusted_torch_load(*args, **kwargs):
+        """在当前官方检查点加载调用中显式关闭仅权重反序列化。"""
+
+        kwargs['weights_only'] = False
+        return original_torch_load(*args, **kwargs)
+
+    torch.load = trusted_torch_load
+    try:
+        return model_class.load_from_checkpoint(str(checkpoint), **load_kwargs)
+    finally:
+        torch.load = original_torch_load
 
 
 def seed_everything(seed):

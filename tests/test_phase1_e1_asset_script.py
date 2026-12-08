@@ -14,7 +14,7 @@ class Phase1E1AssetScriptTest(unittest.TestCase):
     """验证网络修复不会重新引入整目录稀疏检出。"""
 
     def test_exact_weights_and_retry_are_used(self) -> None:
-        """四个 GitHub 权重必须逐文件下载，并由统一重试函数保护。"""
+        """GitHub 权重必须逐文件下载，并由统一重试函数保护。"""
 
         content = ASSET_SCRIPT.read_text(encoding='utf-8')
         expected_files = (

@@ -44,6 +44,8 @@ def inspect_assets(args: argparse.Namespace) -> dict:
         repository = args.dev_root / spec.repository
         adapter = PROJECT_ROOT / 'scripts' / 'phase1_adapters' / method.adapter_file
         checkpoint = spec.checkpoint_path(args.dev_root)
+        # 部分论文主模型还会在构造阶段加载辅助网络，预检必须一并覆盖。
+        support_paths = spec.support_paths(args.dev_root)
         try:
             python_path = resolve_conda_python(args.conda_root, method.conda_environment)
             python_exists = True
@@ -51,7 +53,9 @@ def inspect_assets(args: argparse.Namespace) -> dict:
             python_path = None
             python_exists = False
 
-        assets_present = checkpoint is None or checkpoint.exists()
+        checkpoint_present = checkpoint is None or checkpoint.exists()
+        support_files_present = all(path.exists() for path in support_paths)
+        assets_present = checkpoint_present and support_files_present
         if not spec.runnable:
             status = 'deferred_e2'
         elif repository.exists() and adapter.exists() and python_exists and assets_present:
@@ -69,7 +73,9 @@ def inspect_assets(args: argparse.Namespace) -> dict:
                 'adapter': str(adapter),
                 'adapter_exists': adapter.exists(),
                 'checkpoint': None if checkpoint is None else str(checkpoint),
-                'checkpoint_exists': assets_present,
+                'checkpoint_exists': checkpoint_present,
+                'support_files': [str(path) for path in support_paths],
+                'support_files_exist': support_files_present,
                 'adaptation': spec.adaptation,
                 'unavailable_reason': spec.unavailable_reason,
             }

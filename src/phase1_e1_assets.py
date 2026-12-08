@@ -22,6 +22,7 @@ class E1AssetSpec:
     runnable: bool
     adaptation: str
     unavailable_reason: str | None = None
+    support_files: tuple[str, ...] = ()
 
     def checkpoint_path(self, dev_root: Path) -> Path | None:
         """把相对权重位置解析为服务器或本地开发目录下的绝对路径。"""
@@ -29,6 +30,12 @@ class E1AssetSpec:
         if self.checkpoint is None:
             return None
         return Path(dev_root) / self.repository / self.checkpoint
+
+    def support_paths(self, dev_root: Path) -> tuple[Path, ...]:
+        """把方法运行所需的辅助文件解析为论文仓库下的绝对路径。"""
+
+        repository_root = Path(dev_root) / self.repository
+        return tuple(repository_root / relative for relative in self.support_files)
 
 
 E1_ASSETS: tuple[E1AssetSpec, ...] = (
@@ -38,6 +45,10 @@ E1_ASSETS: tuple[E1AssetSpec, ...] = (
         'pretrained/vrp_4_100/epoch-98.pt',
         True,
         '原生多仓库序贯解码，四仓库权重外推到五仓库',
+        support_files=(
+            'tsp_solver/pre_trained/tsp_10/args.json',
+            'tsp_solver/pre_trained/tsp_10/epoch-99.pt',
+        ),
     ),
     E1AssetSpec(
         'filmmed',

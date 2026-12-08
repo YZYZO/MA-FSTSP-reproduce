@@ -61,11 +61,19 @@ download_exact_weight() {
 }
 
 
-echo "[E1 资源] 下载四个确切的 GitHub 官方权重"
+echo "[E1 资源] 下载四种方法所需的确切 GitHub 官方权重"
 download_exact_weight \
     DeepMDV \
     'https://raw.githubusercontent.com/YZYZO/DeepMDV/261206-mafstsp-adaptation/pretrained/vrp_4_100/epoch-98.pt' \
     "${DEV_ROOT}/DeepMDV/pretrained/vrp_4_100/epoch-98.pt"
+download_exact_weight \
+    DeepMDV-TSP-args \
+    'https://raw.githubusercontent.com/YZYZO/DeepMDV/261206-mafstsp-adaptation/tsp_solver/pre_trained/tsp_10/args.json' \
+    "${DEV_ROOT}/DeepMDV/tsp_solver/pre_trained/tsp_10/args.json"
+download_exact_weight \
+    DeepMDV-TSP-model \
+    'https://raw.githubusercontent.com/YZYZO/DeepMDV/261206-mafstsp-adaptation/tsp_solver/pre_trained/tsp_10/epoch-99.pt' \
+    "${DEV_ROOT}/DeepMDV/tsp_solver/pre_trained/tsp_10/epoch-99.pt"
 download_exact_weight \
     FiLMMeD \
     'https://raw.githubusercontent.com/YZYZO/FiLMMeD/261206-mafstsp-adaptation/MTPOMO/checkpoints/MDVRP50/checkpoint-300.pt' \

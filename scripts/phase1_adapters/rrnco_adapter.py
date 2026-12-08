@@ -12,6 +12,7 @@ import numpy as np
 from common import (
     build_common_parser,
     load_partition_instance,
+    load_trusted_lightning_checkpoint,
     normalize_coordinates,
     normalize_distance_matrix,
     seed_everything,
@@ -93,12 +94,12 @@ def run_adapter(args):
         batch_size=[1],
     )
     env = ATSPEnv(generator_params={'num_loc': len(coordinates)}, normalize=True)
-    model = RRNet.load_from_checkpoint(
-        str(checkpoint),
+    model = load_trusted_lightning_checkpoint(
+        RRNet,
+        checkpoint,
         map_location='cpu',
         strict=False,
         load_baseline=False,
-        weights_only=False,
     )
     policy = model.policy.to(device).eval()
     with torch.inference_mode():
