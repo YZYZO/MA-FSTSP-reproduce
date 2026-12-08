@@ -110,6 +110,10 @@ def main() -> None:
             raise RuntimeError(
                 f"NCC 需要支持 RTX 4090 的 CUDA 构建，当前仅为 {torch.version.cuda}"
             )
+        # NCC 编码器直接依赖旧版 PyG 的 Graph Multiset Transformer SAB 接口。
+        gmt_module = importlib.import_module("torch_geometric.nn.aggr.gmt")
+        if not hasattr(gmt_module, "SAB"):
+            raise RuntimeError("NCC 所需的 torch_geometric.nn.aggr.gmt.SAB 不存在")
     result: dict[str, object] = {
         "method": args.method,
         "python": sys.version.split()[0],

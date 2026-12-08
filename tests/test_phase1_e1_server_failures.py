@@ -49,7 +49,7 @@ class Phase1E1ServerFailureTest(unittest.TestCase):
         self.assertIn("torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')", adapter)
         self.assertIn('torch==2.1.2', environment_script)
         self.assertIn('torch-2.1.0+cu121.html', environment_script)
-        self.assertIn('NCC_SETUP_VERSION="2"', environment_script)
+        self.assertIn('NCC_SETUP_VERSION="3"', environment_script)
 
     def test_trusted_lightning_loader_restores_torch_load(self) -> None:
         """可信检查点应以完整模式加载，且临时包装不能泄漏到后续代码。"""

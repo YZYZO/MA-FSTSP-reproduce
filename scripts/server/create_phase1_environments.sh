@@ -12,7 +12,7 @@ CONDA_ROOT="${PHASE1_CONDA_ROOT:-${DEV_ROOT}/miniforge3}"
 CONDA_EXE_PATH="${CONDA_EXE:-${CONDA_ROOT}/bin/conda}"
 REQUESTED_METHOD="${1:-all}"
 SETUP_VERSION="1"
-NCC_SETUP_VERSION="2"
+NCC_SETUP_VERSION="3"
 
 # 方法顺序与主仓库注册表一致；DPN 和 UDC 共用 NCO_code 仓库，但环境独立。
 METHODS=(deepmdv filmmed glop hlgp md_mta ncc dpn udc parco rrnco)
@@ -106,6 +106,19 @@ pip_install() {
     run_without_proxy "${CONDA_EXE_PATH}" run --no-capture-output \
         --name "${environment_name}" \
         python -m pip install "$@"
+}
+
+
+# 功能：判断 NCC 环境是否已经具有支持 RTX 4090 的目标 PyTorch/CUDA 组合。
+# 输入：Conda 环境名。
+# 输出：PyTorch 2.1.2、torchvision 0.16.2 和 CUDA 12.1 全部匹配时返回成功。
+# 逻辑：修复 PyG 版本时避免重复下载约 2 GB 的 PyTorch CUDA 轮子。
+ncc_modern_torch_ready() {
+    local environment_name="$1"
+    run_without_proxy "${CONDA_EXE_PATH}" run --no-capture-output \
+        --name "${environment_name}" \
+        python -c \
+        'import torch, torchvision; raise SystemExit(0 if torch.__version__.startswith("2.1.2") and torchvision.__version__.startswith("0.16.2") and torch.version.cuda == "12.1" else 1)'
 }
 
 
@@ -235,10 +248,14 @@ install_method() {
             # PyTorch 2.1/CUDA 12.1 原生支持 RTX 4090；NCC 其余历史依赖保持不变。
             pip_install "${environment_name}" \
                 pip==24.0 setuptools==63.4.1 wheel==0.37.1
-            pip_install "${environment_name}" \
-                --upgrade --force-reinstall \
-                --index-url https://download.pytorch.org/whl/cu121 \
-                torch==2.1.2 torchvision==0.16.2
+            if ncc_modern_torch_ready "${environment_name}"; then
+                echo "[跳过] ncc：PyTorch 2.1.2/CUDA 12.1 已安装"
+            else
+                pip_install "${environment_name}" \
+                    --upgrade --force-reinstall \
+                    --index-url https://download.pytorch.org/whl/cu121 \
+                    torch==2.1.2 torchvision==0.16.2
+            fi
             pip_install "${environment_name}" \
                 --upgrade --force-reinstall --no-deps \
                 --find-links https://data.pyg.org/whl/torch-2.1.0+cu121.html \
@@ -248,7 +265,7 @@ install_method() {
                 torch-spline-conv==1.2.2
             pip_install "${environment_name}" \
                 --upgrade --force-reinstall --no-deps \
-                torch-geometric==2.4.0
+                torch-geometric==2.1.0.post1
             pip_install "${environment_name}" \
                 numpy==1.22.3 scipy==1.8.1 pandas==1.4.2 \
                 scikit-learn==1.0.2 matplotlib==3.5.2 seaborn==0.11.2 \
