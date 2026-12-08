@@ -12,6 +12,7 @@ CONDA_ROOT="${PHASE1_CONDA_ROOT:-${DEV_ROOT}/miniforge3}"
 CONDA_EXE_PATH="${CONDA_EXE:-${CONDA_ROOT}/bin/conda}"
 REQUESTED_METHOD="${1:-all}"
 SETUP_VERSION="1"
+NCC_SETUP_VERSION="2"
 
 # 方法顺序与主仓库注册表一致；DPN 和 UDC 共用 NCO_code 仓库，但环境独立。
 METHODS=(deepmdv filmmed glop hlgp md_mta ncc dpn udc parco rrnco)
@@ -37,8 +38,9 @@ run_without_proxy() {
 # 逻辑：失败或中断的环境没有完成标记，重新运行时会继续安装与验证。
 environment_is_ready() {
     local environment_name="$1"
+    local expected_version="${2:-${SETUP_VERSION}}"
     local marker="${CONDA_ROOT}/envs/${environment_name}/.mafstsp_phase1_ready"
-    [[ -f "${marker}" ]] && [[ "$(<"${marker}")" == "${SETUP_VERSION}" ]]
+    [[ -f "${marker}" ]] && [[ "$(<"${marker}")" == "${expected_version}" ]]
 }
 
 
@@ -48,7 +50,8 @@ environment_is_ready() {
 # 逻辑：只有全部安装和检查完成后才调用，避免把半成品环境当成成功结果。
 mark_environment_ready() {
     local environment_name="$1"
-    printf '%s\n' "${SETUP_VERSION}" > \
+    local completed_version="${2:-${SETUP_VERSION}}"
+    printf '%s\n' "${completed_version}" > \
         "${CONDA_ROOT}/envs/${environment_name}/.mafstsp_phase1_ready"
 }
 
@@ -150,6 +153,7 @@ install_method() {
     local method_key="$1"
     local environment_name
     local repository_path
+    local required_setup_version="${SETUP_VERSION}"
 
     case "${method_key}" in
         deepmdv)
@@ -175,6 +179,7 @@ install_method() {
         ncc)
             environment_name="ncc"
             repository_path="${DEV_ROOT}/NCC"
+            required_setup_version="${NCC_SETUP_VERSION}"
             ;;
         dpn)
             environment_name="dpn-minmaxvrp"
@@ -198,7 +203,7 @@ install_method() {
             ;;
     esac
 
-    if environment_is_ready "${environment_name}"; then
+    if environment_is_ready "${environment_name}" "${required_setup_version}"; then
         # 完成标记只能说明过去成功过；先复核，防止后续包操作造成环境状态漂移。
         if verify_environment "${method_key}" "${environment_name}" "${repository_path}"; then
             echo "[跳过] ${method_key}：环境已经安装并再次验证"
@@ -227,19 +232,23 @@ install_method() {
             ;;
         ncc)
             create_python_environment "${environment_name}" 3.9
-            # Lightning 1.8.3 的历史元数据包含新版 pip 拒绝的通配版本写法。
+            # PyTorch 2.1/CUDA 12.1 原生支持 RTX 4090；NCC 其余历史依赖保持不变。
             pip_install "${environment_name}" \
                 pip==24.0 setuptools==63.4.1 wheel==0.37.1
             pip_install "${environment_name}" \
-                --extra-index-url https://download.pytorch.org/whl/cu113 \
-                torch==1.11.0+cu113 torchvision==0.12.0+cu113
+                --upgrade --force-reinstall \
+                --index-url https://download.pytorch.org/whl/cu121 \
+                torch==2.1.2 torchvision==0.16.2
             pip_install "${environment_name}" \
-                --find-links https://data.pyg.org/whl/torch-1.11.0+cu113.html \
-                torch-scatter==2.0.9 \
-                torch-sparse==0.6.15 \
-                torch-cluster==1.6.0 \
-                torch-spline-conv==1.2.1 \
-                torch-geometric==2.1.0.post1
+                --upgrade --force-reinstall --no-deps \
+                --find-links https://data.pyg.org/whl/torch-2.1.0+cu121.html \
+                torch-scatter==2.1.2 \
+                torch-sparse==0.6.18 \
+                torch-cluster==1.6.3 \
+                torch-spline-conv==1.2.2
+            pip_install "${environment_name}" \
+                --upgrade --force-reinstall --no-deps \
+                torch-geometric==2.4.0
             pip_install "${environment_name}" \
                 numpy==1.22.3 scipy==1.8.1 pandas==1.4.2 \
                 scikit-learn==1.0.2 matplotlib==3.5.2 seaborn==0.11.2 \
@@ -276,7 +285,7 @@ install_method() {
     esac
 
     verify_environment "${method_key}" "${environment_name}" "${repository_path}"
-    mark_environment_ready "${environment_name}"
+    mark_environment_ready "${environment_name}" "${required_setup_version}"
     du -sh "${CONDA_ROOT}/envs/${environment_name}"
     echo "[完成] ${method_key}"
 }

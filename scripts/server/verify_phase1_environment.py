@@ -103,6 +103,13 @@ def main() -> None:
         versions[module_name] = distribution_version(module_name)
 
     torch = imported_modules["torch"]
+    if args.method == "ncc":
+        # CUDA 11.3 的 NVRTC 不认识 RTX 4090 的 sm_89，必须使用 CUDA 11.8 以上构建。
+        cuda_parts = tuple(int(part) for part in str(torch.version.cuda).split(".")[:2])
+        if cuda_parts < (11, 8):
+            raise RuntimeError(
+                f"NCC 需要支持 RTX 4090 的 CUDA 构建，当前仅为 {torch.version.cuda}"
+            )
     result: dict[str, object] = {
         "method": args.method,
         "python": sys.version.split()[0],

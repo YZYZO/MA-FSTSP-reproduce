@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import sys
 import time
@@ -23,6 +24,42 @@ DEFAULT_CHECKPOINT = Path(
     'outputs/final/ccp_200/gnn_pool_pointwise/'
     '2023-01-09_11-19-49_057495/checkpoints/epoch=198_val_acc=0.9858.ckpt'
 )
+
+
+def patch_cycle_idx_cuda_device(cycle_idx_class, torch_module):
+    """
+    修正 NCC 旧源码随机排列没有指定张量设备的问题。
+
+    输入：NCC 的 CycleIdx 类与当前环境 torch 模块。
+    输出：原位替换 CycleIdx.permute，保持论文原有随机簇轮转逻辑。
+    逻辑：随机数生成器和 randperm 输出显式使用相同设备，兼容 CUDA 推理。
+    """
+
+    def permute(self):
+        """在 CycleIdx 自身设备上生成每批簇索引排列。"""
+
+        if self._all_same:
+            self.loops = itertools.cycle(torch_module.cat([
+                torch_module.randperm(
+                    self._lens,
+                    generator=self.gen,
+                    dtype=torch_module.long,
+                    device=self.device,
+                ).unsqueeze(0)
+                for _ in range(self.bs)
+            ], dim=0).T)
+        else:
+            self.loops = [
+                itertools.cycle(torch_module.randperm(
+                    int(length),
+                    generator=self.gen,
+                    dtype=torch_module.long,
+                    device=self.device,
+                ))
+                for length in self._lens
+            ]
+
+    cycle_idx_class.permute = permute
 
 
 def select_checkpoint(paper_root, explicit_checkpoint=None):
@@ -55,8 +92,9 @@ def run_adapter(args):
     os.chdir(paper_root)
     import torch
     from lib.ltr.ccp.method import CKMeans
-    from lib.ltr.utils import load_model
+    from lib.ltr.utils import CycleIdx, load_model
 
+    patch_cycle_idx_cuda_device(CycleIdx, torch)
     device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
     depot_count = int(instance['depot_count'])
     customer_count = len(instance['coordinates']) - depot_count
@@ -84,9 +122,7 @@ def run_adapter(args):
         opt_last_frac=0.25,
         opt_last_samples=1,
         opt_last_prio=True,
-        # 旧 NCC 在 CUDA 上构造了 CUDA generator，却用未指定 device 的 randperm；
-        # 固定簇轮转顺序可绕开该版本缺陷，并保持 E1 贪心推理完全确定。
-        permute_k=False,
+        permute_k=True,
     )
     with torch.inference_mode():
         result = method(x=coords, weights=weights, k=depot_count)
@@ -112,7 +148,7 @@ def run_adapter(args):
             'cluster_count': depot_count,
             'customer_weight': customer_weight,
             'capacity_slack': 0.01,
-            'cluster_cycle': 'fixed order for legacy CUDA compatibility',
+            'cluster_cycle': 'seeded random order on the active tensor device',
             'group_to_depot': group_to_depot,
             'depot_alignment': 'minimum directed-road round-trip assignment',
             'uses_directed_truck_distance': 'only for deterministic group-to-depot alignment',
