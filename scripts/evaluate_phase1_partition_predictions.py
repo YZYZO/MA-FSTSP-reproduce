@@ -174,6 +174,8 @@ def evaluate_all(args: argparse.Namespace) -> dict:
             report = json.loads(report_path.read_text(encoding='utf-8'))
         else:
             report = _new_instance_report(instance)
+        # 在首个耗时求解开始前落盘，使外部监控能够区分“尚未开始”和“正在求解”。
+        _write_json(report_path, report)
 
         # 数据集保存的是规范化道路节点编号；重建原模型后才能调用原始 Phase 2+3。
         original_nodes = [int(value) for value in instance.node_ids]
@@ -202,6 +204,10 @@ def evaluate_all(args: argparse.Namespace) -> dict:
         for method, prediction_path in prediction_paths.items():
             previous = report['evaluations'].get(method, {})
             if args.resume and previous.get('status') == 'complete':
+                print(
+                    f'[真实复核跳过] {instance.instance_id} / {method} 已完成',
+                    flush=True,
+                )
                 continue
             if not prediction_path.exists():
                 report['evaluations'][method] = {
@@ -211,9 +217,31 @@ def evaluate_all(args: argparse.Namespace) -> dict:
                 _write_json(report_path, report)
                 continue
             prediction = PartitionPrediction.load(prediction_path)
-            exact = evaluate_prediction(oracle, instance, prediction)
+            print(f'[真实复核开始] {instance.instance_id} / {method}', flush=True)
+            try:
+                exact = evaluate_prediction(oracle, instance, prediction)
+            except Exception as error:
+                # 单个划分超时后未找到可行解或触发求解错误时，保留失败并继续其他方法。
+                report['evaluations'][method] = {
+                    'status': 'failed',
+                    'error_type': type(error).__name__,
+                    'error_message': str(error),
+                    'prediction': str(prediction_path),
+                }
+                _write_json(report_path, report)
+                print(
+                    f'[真实复核失败] {instance.instance_id} / {method}: '
+                    f'{type(error).__name__}: {error}',
+                    flush=True,
+                )
+                continue
             report['evaluations'][method] = {'status': 'complete', **exact}
             _write_json(report_path, report)
+            print(
+                f'[真实复核方法完成] {instance.instance_id} / {method}，'
+                f'成本={exact["cost"]:.6f}，耗时={exact["elapsed_seconds"]:.1f}s',
+                flush=True,
+            )
 
         mst_cost = report['evaluations'].get('mst', {}).get('cost')
         if mst_cost is not None:
@@ -226,7 +254,7 @@ def evaluate_all(args: argparse.Namespace) -> dict:
             evaluation.get('status') != 'complete'
             for evaluation in report['evaluations'].values()
         )
-        report['status'] = 'complete_with_missing' if has_missing_prediction else 'complete'
+        report['status'] = 'complete_with_incomplete' if has_missing_prediction else 'complete'
         _write_json(report_path, report)
         summary['instances'].append({
             'instance_id': instance.instance_id,
