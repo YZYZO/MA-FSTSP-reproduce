@@ -53,7 +53,7 @@ done
     --output-dir "${RUN_ROOT}/exact_reward_pilot" \
     --methods "${PILOT_METHODS[@]}" \
     --instance-limit 1 \
-    --set-tsp-time-limit 300 \
+    --set-tsp-time-limit 600 \
     --relative-gap 1e-4 \
     --solver-seed 261208 \
     --solver-workers 8 \
