@@ -26,6 +26,7 @@ class AuditCandidate:
     assignment: tuple[int, ...]
     sources: list[str] = field(default_factory=list)
     proxy_cost: float | None = None
+    metadata: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         """把候选转换成不依赖 NumPy 的 JSON 字典。"""
@@ -35,6 +36,7 @@ class AuditCandidate:
             'assignment': [int(value) for value in self.assignment],
             'sources': list(self.sources),
             'proxy_cost': None if self.proxy_cost is None else float(self.proxy_cost),
+            'metadata': dict(self.metadata),
         }
 
 

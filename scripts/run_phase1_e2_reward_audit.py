@@ -121,7 +121,7 @@ def _new_instance_report(instance: PartitionInstance, candidates: list[dict], ta
 
     return {
         'schema_version': 1,
-        'stage': 'E2-reward-audit',
+        'stage': str(task.get('stage', 'E2-reward-audit')),
         'instance_id': instance.instance_id,
         'customer_count': instance.customer_count,
         'depot_count': instance.depot_count,
@@ -170,6 +170,7 @@ def _export_completed_candidate(
             'sources': evaluation['sources'],
             'proxy_cost': evaluation['proxy_cost'],
             'solver_quality': evaluation['solver_quality'],
+            'candidate_metadata': evaluation.get('candidate_metadata', {}),
             'role': 'reward_audit_hard_negative',
         },
     )
@@ -241,6 +242,7 @@ def _evaluate_instance_task(task: dict) -> dict:
                 'candidate_id': candidate_id,
                 'sources': candidate['sources'],
                 'proxy_cost': float(candidate['proxy_cost']),
+                'candidate_metadata': dict(candidate.get('metadata', {})),
                 'group_sizes': group_sizes(
                     prediction.assignment, instance.depot_count
                 ),
@@ -265,6 +267,7 @@ def _evaluate_instance_task(task: dict) -> dict:
                 'candidate_id': candidate_id,
                 'sources': candidate['sources'],
                 'proxy_cost': float(candidate['proxy_cost']),
+                'candidate_metadata': dict(candidate.get('metadata', {})),
                 'assignment': [int(value) for value in candidate['assignment']],
                 'error_type': type(error).__name__,
                 'error_message': str(error),
@@ -276,11 +279,13 @@ def _evaluate_instance_task(task: dict) -> dict:
                 flush=True,
             )
 
+    baseline_source = str(task.get('baseline_source', 'mst'))
     baseline = next(
         (
             value
             for value in report['evaluations'].values()
-            if value.get('status') == 'complete' and 'mst' in value.get('sources', [])
+            if value.get('status') == 'complete'
+            and baseline_source in value.get('sources', [])
         ),
         None,
     )
