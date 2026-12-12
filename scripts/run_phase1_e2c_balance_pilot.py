@@ -56,9 +56,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--surrogate-checkpoint', type=Path, required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--graph-path', type=Path, default=MANHATTAN1k_GRAPH_PATH)
+    parser.add_argument('--stage-name', default='E2c-balance-pilot')
     parser.add_argument('--instance-start', type=int, default=5)
     parser.add_argument('--instance-count', type=int, default=5)
     parser.add_argument('--balance-tolerance', type=float, default=0.5)
+    parser.add_argument(
+        '--methods',
+        nargs='+',
+        choices=[spec.key for spec in E2_METHOD_SPECS],
+        default=[spec.key for spec in E2_METHOD_SPECS],
+        help='需要经过共同约束投影并真实评价的 E2 方法。',
+    )
+    parser.add_argument(
+        '--omit-original-mst',
+        action='store_true',
+        help='省略已在其他协议中完成真实评价的 Original-MST。',
+    )
     parser.add_argument('--seed', type=int, default=261211)
     parser.add_argument('--random-candidates', type=int, default=16)
     parser.add_argument('--local-rounds', type=int, default=8)
@@ -177,7 +190,7 @@ def prepare_balance_tasks(args: argparse.Namespace) -> tuple[list[dict], dict]:
     selected_paths = all_paths[
         int(args.instance_start):int(args.instance_start) + int(args.instance_count)
     ]
-    methods = [spec.key for spec in E2_METHOD_SPECS]
+    methods = list(getattr(args, 'methods', [spec.key for spec in E2_METHOD_SPECS]))
     instances = {}
     records = []
     boundaries = {}
@@ -229,13 +242,14 @@ def prepare_balance_tasks(args: argparse.Namespace) -> tuple[list[dict], dict]:
         )
         nearest = balanced_nearest_assignment(pair_costs, lower, upper)
         archive: dict[tuple[int, ...], AuditCandidate] = {}
-        _add_candidate(
-            archive,
-            original_mst,
-            'original_mst',
-            source_metadata={'changed_fraction': 0.0},
-            protocol=protocol,
-        )
+        if not getattr(args, 'omit_original_mst', False):
+            _add_candidate(
+                archive,
+                original_mst,
+                'original_mst',
+                source_metadata={'changed_fraction': 0.0},
+                protocol=protocol,
+            )
         _add_candidate(
             archive,
             mst_repair,
@@ -338,7 +352,7 @@ def prepare_balance_tasks(args: argparse.Namespace) -> tuple[list[dict], dict]:
             candidate.to_dict() for candidate in candidates
         ]
         tasks.append({
-            'stage': 'E2c-balance-pilot',
+            'stage': str(getattr(args, 'stage_name', 'E2c-balance-pilot')),
             'baseline_source': 'mst_repair',
             'instance_path': str(instance_path),
             'graph_path': str(args.graph_path),
@@ -354,7 +368,7 @@ def prepare_balance_tasks(args: argparse.Namespace) -> tuple[list[dict], dict]:
 
     manifest = {
         'schema_version': 1,
-        'stage': 'E2c-balance-pilot',
+        'stage': str(getattr(args, 'stage_name', 'E2c-balance-pilot')),
         'created_at': datetime.now().isoformat(timespec='seconds'),
         'status': 'prepared',
         'dataset_dir': str(args.dataset_dir),
@@ -370,6 +384,7 @@ def prepare_balance_tasks(args: argparse.Namespace) -> tuple[list[dict], dict]:
             instances[record.instance_id].instance_id for record in records
         ],
         'methods': methods,
+        'omit_original_mst': bool(getattr(args, 'omit_original_mst', False)),
         'candidate_manifest': candidate_manifest,
         'solver_protocol': {
             'set_tsp_time_limit': float(args.set_tsp_time_limit),

@@ -187,6 +187,28 @@ bash scripts/server/run_phase1_e2c_balance_pilot.sh \
 
 结果中的 `instances/` 保存完整真实评价，`summary/balance_pilot_sources.csv` 展开十种方法的投影修改比例与真实成本，`summary/README.md` 给出四项预设判据。该阶段使用 CPU 求解，不占用 GPU。
 
+E2c 五实例全部完成，69 个去重候选无失败且全部达到求解最优状态。5—15 使正式候选可行率达到 100%，代理总体成对排序准确率为 91.61%，但 MST-Repair 相对 Original-MST 平均增加 27.20%，候选池观察到的最佳可行成本仍平均增加 17.80%，代理选择后悔为 3.32%。此外，91.61% 主要来自区分明显差的坍缩模型；只比较 MST-Repair、Balanced-Nearest、NCC 和受约束教师时，头部成对排序准确率为 66.67%。因此 5—15 不直接进入正式训练。
+
+#### E2d：5—15 与 3—17 边界敏感性
+
+E2d 只确定问题约束，不进行十种方法排名。它在同一批 `i0005`—`i0009` 协议校准实例上，把每仓边界从 5—15 放宽为 3—17，并复用 E2c 已完成的 Original-MST 真实成本。新真实求解只包含 MST-Repair、Balanced-Nearest、NCC、GLOP 和受约束教师；八种原始输出完全坍缩的方法不再重复消耗求解预算。
+
+配对汇总同时报告：MST 修复客户比例、MST 修复成本变化、候选池最佳可行成本相对 Original-MST 的变化、头部代理排序准确率和代理选择后悔。“候选池最佳可行成本”只是当前候选池中的观察值，不能表述为约束问题全局最优值。
+
+3—17 的预设冻结条件是：全部代表候选可行，且候选池最佳可行成本相对 Original-MST 的平均增加不超过 10%。代理排序和选择后悔用于决定后续奖励训练方案，不用于决定平衡边界。如果 3—17 仍未通过，不立即训练十种模型，而是讨论非对称客户数边界或基于预测工作量的约束。
+
+服务器入口：
+
+```bash
+bash scripts/server/run_phase1_e2d_balance_sensitivity.sh \
+  261212-phase1-e2d-balance-sensitivity \
+  261211-phase1-e2c-balance-pilot \
+  261208-phase1-e2-pilot \
+  261209-phase1-e2-target-training
+```
+
+E2d 复用 E2c 结果且每实例通常只有 3—5 个去重候选。输出中的 `relaxed_3_17/` 保存新增真实审计，`summary/` 保存两个协议的配对结果和是否冻结 3—17 的预设判断。
+
 ### E3：统一正式比较
 
 E3 在完全相同的测试实例上比较十种目标场景模型和 MST-Repair。每个客户规模使用 50 个未见实例，规模为 50、100、150；正式结果采用五个训练随机种子。全部学习方法与基线必须满足 E2c 冻结的同一客户数量边界。原论文的采样程序会为每个实例重新无放回抽取仓库和客户，因此固定的是 Manhattan 1K 路网、5 个仓库的数量和客户规模，而不是五个仓库坐标。
@@ -247,6 +269,8 @@ E5 完成后才能形成最终论文叙事：现有方法在当前场景中的�
 - `scripts/run_phase1_e2c_balance_pilot.py`：生成 E2c 候选并复用真实 Phase 2+3 审计器。
 - `scripts/summarize_phase1_e2c_balance_pilot.py`：汇总平衡代价、投影修改、代理排序与选择后悔。
 - `scripts/server/run_phase1_e2c_balance_pilot.sh`：一键执行 E2c 五实例平衡协议试验。
+- `scripts/summarize_phase1_e2d_balance_sensitivity.py`：配对比较 5—15 与 3—17 的成本和代理指标。
+- `scripts/server/run_phase1_e2d_balance_sensitivity.sh`：复用 E2c 并执行 E2d 放宽边界审计。
 - `src/phase1_partition_benchmark.py`：统一数据结构、方法注册表、外部进程调用和真实评价接口。
 - `src/phase1_e2_target.py`：十种受控结构、统一策略特征与冻结分区成本评价器。
 - `src/phase1_e2_reward_audit.py`：奖励审计候选去重、求解质量和兼容 NPZ 导出工具。
