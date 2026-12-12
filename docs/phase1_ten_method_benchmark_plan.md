@@ -243,7 +243,26 @@ bash scripts/server/run_phase1_e3a_unconstrained_diagnostic.sh \
 
 脚本默认运行 40 个实例、8 个实例进程、每个实例内 8 个求解线程，并支持候选级续跑。结果中的 `instances/` 保存真实路线和 gap，`summary/` 保存逐来源与逐实例诊断。
 
+E3a 的 40 个实例和 211 个去重候选全部完成。DeepMDV 在统一限时协议下平均相对 MST 改进 3.12%，Bootstrap 95% 区间为 `[0.75%, 5.49%]`；PARCO 平均改进 2.12%，区间跨过 0。NCC 和道路最近仓库分别退化 10.18% 和 9.62%。候选池观察最佳有 28/40 为单仓、12/40 为多仓；在 18 个全部候选达到最优的实例上，单仓仍有 14 次观察最佳。因此单仓不是天然非法解，真正缺口是现有结构没有显式、可靠地决定活跃仓库数量和仓库子集。
+
+多种结构的最终划分高度同质化：MD_MTA 与 UDC 在 40/40 个实例相同，HLGP、MD_MTA、UDC、DPN、RRNCO 之间有 95%—97.5% 相同，DeepMDV 与 PARCO 有 80% 相同。该证据只能归因于“受控结构化适配在共享训练协议下的同质化”，不能直接写成原论文官方算法缺陷。完整证据和可用论断记录在 `docs/phase1_e3a_findings_and_e4a_plan.md`。
+
 ### E4：结构缺陷诊断与新模型定型
+
+#### E4a：活跃仓库数成本曲线
+
+E4a 固定使用 `i0010`—`i0019`，为每个实例构造恰好启用 1—5 个仓库的候选。单仓枚举全部仓库；二至四仓枚举全部子集后真实评价代理前 2 子集和道路最佳子集；五仓评价代理教师与道路候选。每个活跃仓库至少服务一名客户只用于保证子集被真正启用，不构成客户数量平衡。
+
+E4a 报告逐实例的 `k—真实成本` 曲线和候选池观察最佳 `k`。若至少两个不同 `k` 成为观察最佳，并且单仓与多仓都至少胜出一次，则支持在新模型中加入显式“仓库激活—条件客户划分”层。有限候选池不能证明各 `k` 下全局最优，论文必须使用“观察最佳”措辞。
+
+服务器入口：
+
+```bash
+bash scripts/server/run_phase1_e4a_active_depot_diagnostic.sh \
+  261212-phase1-e4a-active-depot-diagnostic \
+  261208-phase1-e2-pilot \
+  261209-phase1-e2-target-training
+```
 
 1. 路网诊断：分别提供有向路网距离、对称化距离和欧氏距离，量化道路表征错配。
 2. 无人机诊断：改变航程、速度和无人机数，检查划分能否随协同能力变化。
@@ -295,6 +314,9 @@ E5 完成后才能形成最终论文叙事：现有方法在当前场景中的�
 - `scripts/run_phase1_e3a_unconstrained_diagnostic.py`：去重并真实评价无平衡约束下的十种结构和两个基线。
 - `scripts/summarize_phase1_e3a_unconstrained_diagnostic.py`：汇总真实改进、单仓行为、置信区间和代理可靠性。
 - `scripts/server/run_phase1_e3a_unconstrained_diagnostic.sh`：一键执行 40 实例 E3a 单种子诊断。
+- `scripts/run_phase1_e4a_active_depot_diagnostic.py`：按活跃仓库子集生成道路、MST修复和代理局部搜索候选。
+- `scripts/summarize_phase1_e4a_active_depot_diagnostic.py`：汇总逐 `k` 成本曲线和激活层假设检验。
+- `scripts/server/run_phase1_e4a_active_depot_diagnostic.sh`：一键执行 10 实例 E4a 活跃仓库诊断。
 - `src/phase1_partition_benchmark.py`：统一数据结构、方法注册表、外部进程调用和真实评价接口。
 - `src/phase1_e2_target.py`：十种受控结构、统一策略特征与冻结分区成本评价器。
 - `src/phase1_e2_reward_audit.py`：奖励审计候选去重、求解质量和兼容 NPZ 导出工具。
