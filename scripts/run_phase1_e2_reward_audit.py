@@ -213,9 +213,10 @@ def _evaluate_instance_task(task: dict) -> dict:
         candidate_id = candidate['candidate_id']
         previous = report['evaluations'].get(candidate_id, {})
         if task['resume'] and previous.get('status') == 'complete':
-            _export_completed_candidate(
-                output_dir, instance, model, oracle, previous
-            )
+            if task.get('export_hard_negatives', True):
+                _export_completed_candidate(
+                    output_dir, instance, model, oracle, previous
+                )
             print(
                 f'[奖励审计跳过] {instance.instance_id} / {candidate_id} 已完成',
                 flush=True,
@@ -253,9 +254,10 @@ def _evaluate_instance_task(task: dict) -> dict:
             )
             report['evaluations'][candidate_id] = evaluation
             _write_json(report_path, report)
-            _export_completed_candidate(
-                output_dir, instance, model, oracle, evaluation
-            )
+            if task.get('export_hard_negatives', True):
+                _export_completed_candidate(
+                    output_dir, instance, model, oracle, evaluation
+                )
             print(
                 f'[奖励审计完成] {instance.instance_id} / {candidate_id} '
                 f'proxy={candidate["proxy_cost"]:.6f} exact={exact["cost"]:.6f}',
