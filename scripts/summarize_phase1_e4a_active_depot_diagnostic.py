@@ -62,6 +62,40 @@ def _design_metadata(evaluation: dict) -> list[tuple[str, dict]]:
     ]
 
 
+def _evaluation_active_count(evaluation: dict) -> int | None:
+    """提取一个真实评价实际使用的活跃仓库数。
+
+    输入：单个候选的完整评价字典。
+    输出：活跃仓库数；无法推断时返回空。
+    逻辑：优先使用真实分组规模，再兼容旧报告中的来源元数据。
+    """
+
+    group_sizes = evaluation.get('group_sizes')
+    if group_sizes is not None:
+        return sum(int(size) > 0 for size in group_sizes)
+    designs = _design_metadata(evaluation)
+    if designs:
+        return int(designs[0][1]['active_count'])
+    quality = evaluation.get('solver_quality', {})
+    if quality.get('nonempty_group_count') is not None:
+        return int(quality['nonempty_group_count'])
+    return None
+
+
+def _evaluation_active_depots(evaluation: dict) -> list[int]:
+    """提取候选实际使用的仓库下标列表。"""
+
+    group_sizes = evaluation.get('group_sizes')
+    if group_sizes is not None:
+        return [
+            index for index, size in enumerate(group_sizes) if int(size) > 0
+        ]
+    designs = _design_metadata(evaluation)
+    if designs:
+        return [int(value) for value in designs[0][1]['active_depots']]
+    return []
+
+
 def _mean(rows: list[dict], key: str) -> float | None:
     """计算非空数值列均值；没有数值时返回空。"""
 
@@ -76,11 +110,12 @@ def _render_readme(payload: dict) -> str:
         return 'NA' if value is None else f'{100.0 * float(value):.2f}%'
 
     lines = [
-        '# E4a 活跃仓库数诊断',
+        f'# {payload["experiment_label"]} 活跃仓库数诊断',
         '',
         f'- 状态：{payload["status"]}',
         f'- 完成实例：{payload["instance_count"]}',
-        f'- 受控候选真实评价数：{payload["controlled_candidate_count"]}',
+        f'- 生成候选真实评价数：{payload["controlled_candidate_count"]}',
+        f'- 计入MST后的候选数：{payload["evaluated_candidate_count"]}',
         f'- 观察到的最佳活跃仓库数：{payload["observed_best_k_counts"]}',
         f'- 仓库激活层假设得到支持：{payload["hypothesis_test"]["supports_explicit_activation"]}',
         f'- 全局代理选择后悔：{percent(payload["mean_global_proxy_selection_regret"])}',
@@ -151,25 +186,30 @@ def summarize_active_depot_diagnostic(args: argparse.Namespace) -> dict:
         controlled = [item for item in evaluations if _design_metadata(item)]
         if not controlled:
             continue
-        global_exact_best = min(controlled, key=lambda item: float(item['cost']))
-        global_proxy_best = min(
-            controlled, key=lambda item: float(item['proxy_cost'])
+        # MST是一个已经真实评价的合法候选，必须计入其实际k的成本曲线。
+        candidate_by_id = {
+            item['candidate_id']: item for item in controlled
+        }
+        candidate_by_id[baseline['candidate_id']] = baseline
+        evaluated = list(candidate_by_id.values())
+        global_exact_best = min(
+            evaluated, key=lambda item: float(item['cost'])
         )
-        global_best_designs = _design_metadata(global_exact_best)
-        observed_best_k = int(global_best_designs[0][1]['active_count'])
+        global_proxy_best = min(
+            evaluated, key=lambda item: float(item['proxy_cost'])
+        )
+        observed_best_k = _evaluation_active_count(global_exact_best)
+        if observed_best_k is None:
+            continue
         instance_all_optimal = all(
             bool(item['solver_quality']['all_groups_optimal'])
-            for item in controlled
+            for item in evaluated
         )
 
         for active_count in manifest['active_counts']:
             active_candidates = [
-                item
-                for item in controlled
-                if any(
-                    int(metadata['active_count']) == int(active_count)
-                    for _, metadata in _design_metadata(item)
-                )
+                item for item in evaluated
+                if _evaluation_active_count(item) == int(active_count)
             ]
             if not active_candidates:
                 continue
@@ -179,11 +219,6 @@ def summarize_active_depot_diagnostic(args: argparse.Namespace) -> dict:
             proxy_best = min(
                 active_candidates, key=lambda item: float(item['proxy_cost'])
             )
-            exact_designs = [
-                (source, metadata)
-                for source, metadata in _design_metadata(exact_best)
-                if int(metadata['active_count']) == int(active_count)
-            ]
             curve_rows.append({
                 'instance_id': report['instance_id'],
                 'active_count': int(active_count),
@@ -192,12 +227,10 @@ def summarize_active_depot_diagnostic(args: argparse.Namespace) -> dict:
                 'observed_best_improvement_vs_mst': (
                     baseline_cost - float(exact_best['cost'])
                 ) / baseline_cost,
-                'observed_best_sources': '|'.join(
-                    source for source, _ in exact_designs
-                ),
-                'observed_best_active_depots': '|'.join(
-                    '-'.join(str(value) for value in metadata['active_depots'])
-                    for _, metadata in exact_designs
+                'observed_best_sources': '|'.join(exact_best['sources']),
+                'observed_best_active_depots': '-'.join(
+                    str(value)
+                    for value in _evaluation_active_depots(exact_best)
                 ),
                 'proxy_selected_cost': float(proxy_best['cost']),
                 'within_k_proxy_selection_regret': (
@@ -241,18 +274,19 @@ def summarize_active_depot_diagnostic(args: argparse.Namespace) -> dict:
         instance_rows.append({
             'instance_id': report['instance_id'],
             'controlled_candidate_count': len(controlled),
+            'evaluated_candidate_count': len(evaluated),
             'mst_cost': baseline_cost,
             'observed_best_active_count': observed_best_k,
-            'observed_best_active_depots': '|'.join(
-                '-'.join(str(value) for value in metadata['active_depots'])
-                for _, metadata in global_best_designs
+            'observed_best_active_depots': '-'.join(
+                str(value)
+                for value in _evaluation_active_depots(global_exact_best)
             ),
             'observed_best_cost': float(global_exact_best['cost']),
             'observed_best_improvement_vs_mst': (
                 baseline_cost - float(global_exact_best['cost'])
             ) / baseline_cost,
             'proxy_selected_active_count': int(
-                _design_metadata(global_proxy_best)[0][1]['active_count']
+                _evaluation_active_count(global_proxy_best)
             ),
             'global_proxy_selection_regret': (
                 float(global_proxy_best['cost'])
@@ -261,7 +295,7 @@ def summarize_active_depot_diagnostic(args: argparse.Namespace) -> dict:
             'all_controlled_candidates_optimal': instance_all_optimal,
             'max_solver_gap': max(
                 float(item['solver_quality']['max_relative_gap'])
-                for item in controlled
+                for item in evaluated
             ),
         })
 
@@ -324,9 +358,11 @@ def summarize_active_depot_diagnostic(args: argparse.Namespace) -> dict:
         and manifest.get('status') == 'complete'
         and not failure_rows
     )
+    experiment_label = str(manifest.get('experiment_label', 'E4a'))
     payload = {
         'schema_version': 1,
-        'stage': 'E4a-active-depot-diagnostic-summary',
+        'stage': f'{experiment_label}-active-depot-diagnostic-summary',
+        'experiment_label': experiment_label,
         'created_at': datetime.now().isoformat(timespec='seconds'),
         'status': 'complete' if complete else 'partial',
         'manifest_status': manifest.get('status'),
@@ -334,6 +370,9 @@ def summarize_active_depot_diagnostic(args: argparse.Namespace) -> dict:
         'instance_count': len(instance_rows),
         'controlled_candidate_count': sum(
             int(row['controlled_candidate_count']) for row in instance_rows
+        ),
+        'evaluated_candidate_count': sum(
+            int(row['evaluated_candidate_count']) for row in instance_rows
         ),
         'observed_best_k_counts': {
             str(active_count): int(best_counts.get(active_count, 0))

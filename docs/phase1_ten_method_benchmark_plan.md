@@ -264,6 +264,24 @@ bash scripts/server/run_phase1_e4a_active_depot_diagnostic.sh \
   261209-phase1-e2-target-training
 ```
 
+E4a 的十个实例和 168 个去重真实评价全部完成。修正 MST 未计入自身 `k` 的汇总遗漏后，观察最佳 `k` 分布为单仓 4、三仓 3、四仓 2、五仓 1；所有最终获胜候选本身均达到最优。冻结代理直接选择平均相对 MST 改进 4.54%，但仍有 4.61% 的候选池选择后悔。该结果支持显式激活层假设，但不同 `k` 的候选预算不相同，只能作为先导证据。
+
+#### E4b：等额活跃仓库确认
+
+E4b 使用未参与 E4a 的 `i0020`—`i0039`。每个实例的每个 `k=1, …, 5` 都评价 5 个唯一候选，MST 计入其实际 `k` 的预算。代理候选池枚举全部仓库子集，并结合道路最近、MST 修复和四次代理局部搜索；真实候选按 MST、代理最佳、道路最佳、子集覆盖和代理补齐顺序选择。
+
+服务器入口：
+
+```bash
+bash scripts/server/run_phase1_e4b_active_depot_confirmation.sh \
+  261213-phase1-e4b-active-depot-confirmation \
+  261208-phase1-e2-pilot \
+  261209-phase1-e2-target-training \
+  261212-phase1-e4a-active-depot-diagnostic
+```
+
+脚本先在 `summary_corrected/` 生成 E4a 修正版汇总，再执行约 500 个 E4b 去重真实评价。E4b 仍是验证集上的结构诊断，不进入最终方法排行榜。
+
 1. 路网诊断：分别提供有向路网距离、对称化距离和欧氏距离，量化道路表征错配。
 2. 无人机诊断：改变航程、速度和无人机数，检查划分能否随协同能力变化。
 3. 边界诊断：统计单客户 relocate、双客户 swap 后可获得的真实成本改进，判断初始边界是否僵化。
@@ -317,6 +335,8 @@ E5 完成后才能形成最终论文叙事：现有方法在当前场景中的�
 - `scripts/run_phase1_e4a_active_depot_diagnostic.py`：按活跃仓库子集生成道路、MST修复和代理局部搜索候选。
 - `scripts/summarize_phase1_e4a_active_depot_diagnostic.py`：汇总逐 `k` 成本曲线和激活层假设检验。
 - `scripts/server/run_phase1_e4a_active_depot_diagnostic.sh`：一键执行 10 实例 E4a 活跃仓库诊断。
+- `scripts/run_phase1_e4b_active_depot_confirmation.py`：枚举多来源代理池，并为每个 `k` 选择含 MST 在内的 5 个等额候选。
+- `scripts/server/run_phase1_e4b_active_depot_confirmation.sh`：修正 E4a 汇总并一键执行 20 实例 E4b 确认实验。
 - `src/phase1_partition_benchmark.py`：统一数据结构、方法注册表、外部进程调用和真实评价接口。
 - `src/phase1_e2_target.py`：十种受控结构、统一策略特征与冻结分区成本评价器。
 - `src/phase1_e2_reward_audit.py`：奖励审计候选去重、求解质量和兼容 NPZ 导出工具。
