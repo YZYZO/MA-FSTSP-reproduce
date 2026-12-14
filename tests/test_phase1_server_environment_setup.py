@@ -58,12 +58,11 @@ class Phase1ServerEnvironmentSetupTest(unittest.TestCase):
         self.assertIn("pip==24.0", self.script)
         self.assertIn("pytorch-lightning==1.8.3.post1", self.script)
 
-    def test_conda_environment_update_uses_supported_arguments(self) -> None:
-        """当前 Miniforge 的 env update 不接受交互确认参数。"""
+    def test_legacy_conda_environment_solver_is_not_used(self) -> None:
+        """旧论文依赖不得再进入服务器上耗时且参数不兼容的 conda-env 求解器。"""
 
-        update_block = self.script.split('env update \\\n', 1)[1].split("else", 1)[0]
-        self.assertIn('--file "${isolated_yaml}"', update_block)
-        self.assertNotIn("--yes", update_block)
+        self.assertNotIn('"${CONDA_EXE_PATH}" env create', self.script)
+        self.assertNotIn('"${CONDA_EXE_PATH}" env update', self.script)
 
 
 if __name__ == "__main__":

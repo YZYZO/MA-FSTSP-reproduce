@@ -25,16 +25,33 @@ class Phase1ServerCondaIsolationTest(unittest.TestCase):
         self.assertIn("https://conda.anaconda.org/pytorch", self.script)
         self.assertGreaterEqual(self.script.count('"${CONDA_CHANNEL_ARGS[@]}"'), 2)
 
-    def test_conda_env_create_uses_isolated_yaml_without_unsupported_arguments(self) -> None:
-        """旧 conda-env 应读取 nodefaults YAML，且不接收频道参数或 --yes。"""
+    def test_legacy_conda_env_solver_is_not_used(self) -> None:
+        """六个旧 YAML 环境应改用轻量 Python 环境与固定 pip 依赖。"""
 
-        create_marker = 'run_without_proxy "${CONDA_EXE_PATH}" env create \\\n'
-        create_block = self.script.split(create_marker, 1)[1].split("\n    fi", 1)[0]
-        self.assertIn('--file "${isolated_yaml}"', create_block)
-        self.assertNotIn('"${CONDA_CHANNEL_ARGS[@]}"', create_block)
-        self.assertNotIn("--yes", create_block)
-        self.assertIn('print "  - nodefaults"', self.script)
-        self.assertIn('print "  - https://repo.anaconda.com/pkgs/main"', self.script)
+        self.assertNotIn('"${CONDA_EXE_PATH}" env create', self.script)
+        self.assertNotIn('"${CONDA_EXE_PATH}" env update', self.script)
+        self.assertNotIn("create_from_yaml", self.script)
+        for python_version in ("3.8", "3.9", "3.10"):
+            with self.subTest(python_version=python_version):
+                self.assertIn(
+                    f'create_python_environment "${{environment_name}}" {python_version}',
+                    self.script,
+                )
+
+    def test_legacy_pytorch_builds_remain_explicitly_pinned(self) -> None:
+        """绕开 Conda 求解器时仍须保持六篇论文原来的 CUDA 构建版本。"""
+
+        required_torch_specs = (
+            "torch==2.6.0+cu124",
+            "torch==2.0.1+cu118",
+            "torch==1.11.0+cu113",
+            "torch==1.10.2+cu113",
+            "torch==1.13.1+cu117",
+            "torch==1.12.1+cu116",
+        )
+        for torch_spec in required_torch_specs:
+            with self.subTest(torch_spec=torch_spec):
+                self.assertIn(torch_spec, self.script)
 
     def test_glop_receives_matching_cuda_runtime(self) -> None:
         """GLOP 的旧 PyG 扩展必须获得 CUDA 11.7 动态运行库。"""

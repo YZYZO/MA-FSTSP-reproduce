@@ -24,7 +24,6 @@ CONDA_CHANNEL_ARGS=(
     --channel https://conda.anaconda.org/conda-forge
     --channel https://conda.anaconda.org/pytorch
 )
-NORMALIZED_ENVIRONMENT_ROOT="${PROJECT_ROOT}/results/server_setup/normalized_environment_yamls"
 
 
 # 功能：在当前子进程中关闭失效代理，并禁止 pip 保存重复下载缓存。
@@ -74,59 +73,6 @@ mark_environment_ready() {
     local completed_version="${2:-${SETUP_VERSION}}"
     printf '%s\n' "${completed_version}" > \
         "${CONDA_ROOT}/envs/${environment_name}/.mafstsp_phase1_ready"
-}
-
-
-# 功能：生成不受服务器用户级镜像配置影响的环境 YAML。
-# 输入：环境名和论文原始 YAML；输出：带完整官方频道与 nodefaults 的临时 YAML 路径。
-# 逻辑：保留名称和依赖段，仅替换 channels 段，不修改九个论文源码快照。
-prepare_isolated_environment_yaml() {
-    local environment_name="$1"
-    local yaml_path="$2"
-    local normalized_yaml="${NORMALIZED_ENVIRONMENT_ROOT}/${environment_name}.yml"
-
-    mkdir -p "${NORMALIZED_ENVIRONMENT_ROOT}"
-    awk '
-        /^channels:[[:space:]]*$/ {
-            print "channels:"
-            print "  - https://repo.anaconda.com/pkgs/main"
-            print "  - https://conda.anaconda.org/conda-forge"
-            print "  - https://conda.anaconda.org/pytorch"
-            print "  - nodefaults"
-            in_channels = 1
-            next
-        }
-        in_channels && /^[^[:space:]]/ {
-            in_channels = 0
-        }
-        in_channels {
-            next
-        }
-        { print }
-    ' "${yaml_path}" > "${normalized_yaml}"
-    printf '%s\n' "${normalized_yaml}"
-}
-
-
-# 功能：从论文仓库 YAML 创建或继续更新 Conda 环境。
-# 输入：环境名和原始 YAML；输出：独立环境。
-# 逻辑：先生成带完整官方频道和 nodefaults 的副本，兼容不支持频道命令参数的旧版 conda-env。
-create_from_yaml() {
-    local environment_name="$1"
-    local yaml_path="$2"
-    local python_path="${CONDA_ROOT}/envs/${environment_name}/bin/python"
-    local isolated_yaml
-
-    isolated_yaml="$(prepare_isolated_environment_yaml "${environment_name}" "${yaml_path}")"
-
-    if [[ -x "${python_path}" ]]; then
-        run_without_proxy "${CONDA_EXE_PATH}" env update \
-            --name "${environment_name}" \
-            --file "${isolated_yaml}"
-    else
-        run_without_proxy "${CONDA_EXE_PATH}" env create \
-            --file "${isolated_yaml}"
-    fi
 }
 
 
@@ -319,10 +265,24 @@ install_method() {
     echo "[开始] ${method_key} -> ${environment_name}"
     case "${method_key}" in
         deepmdv)
-            create_from_yaml "${environment_name}" "${repository_path}/environment.yml"
+            create_python_environment "${environment_name}" 3.10
+            pip_install "${environment_name}" \
+                --extra-index-url https://download.pytorch.org/whl/cu124 \
+                torch==2.6.0+cu124 numpy==1.26.4 scipy==1.14.1 \
+                tqdm==4.67.1 tensorboard==2.18.0 \
+                tensorboard_logger==0.1.0 protobuf==3.20.3
             ;;
         filmmed)
-            create_from_yaml "${environment_name}" "${repository_path}/environment.yml"
+            create_python_environment "${environment_name}" 3.10
+            pip_install "${environment_name}" \
+                --extra-index-url https://download.pytorch.org/whl/cu118 \
+                torch==2.0.1+cu118 torchvision==0.15.2+cu118 \
+                torchaudio==2.0.2+cu118 tensordict==0.1.2 torchrl==0.1.1 \
+                setuptools==80.9.0 numpy==1.24.4 pandas==2.0.3 \
+                openpyxl==3.1.2 PyYAML==6.0.1 wandb==0.15.8 \
+                einops==0.6.1 rich==13.5.2 vrplib==1.3.0 \
+                matplotlib==3.7.2 scipy==1.10.0 tqdm==4.66.1 \
+                pytz==2023.3.post1
             ;;
         glop)
             create_python_environment "${environment_name}" 3.10
@@ -330,10 +290,18 @@ install_method() {
             pip_install "${environment_name}" -r "${repository_path}/requirements.txt"
             ;;
         hlgp)
-            create_from_yaml "${environment_name}" "${repository_path}/environment.yml"
+            create_python_environment "${environment_name}" 3.8
+            pip_install "${environment_name}" \
+                --extra-index-url https://download.pytorch.org/whl/cu113 \
+                torch==1.11.0+cu113 numpy==1.23.5 scipy tqdm matplotlib \
+                tensorboardX entmax pytz==2024.1
             ;;
         md_mta)
-            create_from_yaml "${environment_name}" "${repository_path}/environment.yml"
+            create_python_environment "${environment_name}" 3.9
+            pip_install "${environment_name}" \
+                --extra-index-url https://download.pytorch.org/whl/cu113 \
+                torch==1.10.2+cu113 numpy==1.23.5 pandas==1.5.3 \
+                matplotlib==3.6.3 pytz
             ;;
         ncc)
             create_python_environment "${environment_name}" 3.9
@@ -368,12 +336,23 @@ install_method() {
                 importlib-metadata==4.11.4 zipp==3.8.0
             ;;
         dpn)
-            create_from_yaml "${environment_name}" \
-                "${repository_path}/single_objective/DPN-minmaxVRP-master/environment.yml"
+            create_python_environment "${environment_name}" 3.9
+            pip_install "${environment_name}" \
+                --extra-index-url https://download.pytorch.org/whl/cu117 \
+                torch==1.13.1+cu117 torchvision==0.14.1+cu117 \
+                numpy==1.24.4 scipy==1.10.1 matplotlib==3.7.5 \
+                pyparsing==3.1.4 seaborn==0.12.2 tqdm==4.66.5 \
+                tsplib95==0.7.1 pytest==7.4.4 packaging==24.2 \
+                psutil==6.1.1 colorama==0.4.6
             ;;
         udc)
-            create_from_yaml "${environment_name}" \
-                "${repository_path}/single_objective/UDC-Large-scale-CO-master/environment.yml"
+            create_python_environment "${environment_name}" 3.9
+            pip_install "${environment_name}" pip==22.1.2
+            pip_install "${environment_name}" \
+                --extra-index-url https://download.pytorch.org/whl/cu116 \
+                torch==1.12.1+cu116 torch-geometric==2.4.0 \
+                numpy==1.22.4 networkx==2.6.3 matplotlib==3.7.5 \
+                pandas==1.5.3 seaborn==0.12.2 pytz tqdm
             ;;
         parco)
             install_modern_rl4co_stack "${environment_name}"
