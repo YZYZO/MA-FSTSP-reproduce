@@ -22,13 +22,22 @@ REPOSITORIES=(DeepMDV FiLMMeD GLOP hlgp_cvrp MD_MTA NCC NCO_code parco real-rout
 # 输入：离线包根目录中的 SHA256SUMS。
 # 输出：sha256sum 的逐文件校验结果。
 verify_package() {
+    local checksum_name
+
     if [[ ! -f "${CHECKSUM_FILE}" ]]; then
         echo "[错误] 找不到校验文件：${CHECKSUM_FILE}" >&2
         return 1
     fi
+
+    # Windows 打包工具可能写入 CRLF；去除行尾回车，避免 Linux 将 \r 当成文件名字符。
+    checksum_name="$(basename "${CHECKSUM_FILE}")"
+    if grep -q $'\r$' "${CHECKSUM_FILE}"; then
+        checksum_name=".SHA256SUMS.linux"
+        tr -d '\r' < "${CHECKSUM_FILE}" > "${PACKAGE_ROOT}/${checksum_name}"
+    fi
     (
         cd "${PACKAGE_ROOT}"
-        sha256sum --check "$(basename "${CHECKSUM_FILE}")"
+        sha256sum --check "${checksum_name}"
     )
 }
 

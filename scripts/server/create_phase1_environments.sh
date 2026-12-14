@@ -17,6 +17,14 @@ NCC_SETUP_VERSION="3"
 # 方法顺序与主仓库注册表一致；DPN 和 UDC 共用 NCO_code 仓库，但环境独立。
 METHODS=(deepmdv filmmed glop hlgp md_mta ncc dpn udc parco rrnco)
 
+# 关键配置：使用完整官方 URL 并强制覆盖服务器已有频道，避免失效的用户级镜像继续参与求解。
+CONDA_CHANNEL_ARGS=(
+    --override-channels
+    --channel https://repo.anaconda.com/pkgs/main
+    --channel https://conda.anaconda.org/conda-forge
+    --channel https://conda.anaconda.org/pytorch
+)
+
 
 # 功能：在当前子进程中关闭失效代理，并禁止 pip 保存重复下载缓存。
 # 输入：需要执行的命令及其参数。
@@ -80,11 +88,12 @@ create_from_yaml() {
     if [[ -x "${python_path}" ]]; then
         run_without_proxy "${CONDA_EXE_PATH}" env update \
             --name "${environment_name}" \
-            --file "${yaml_path}"
+            --file "${yaml_path}" \
+            "${CONDA_CHANNEL_ARGS[@]}"
     else
         run_without_proxy "${CONDA_EXE_PATH}" env create \
             --file "${yaml_path}" \
-            --yes
+            "${CONDA_CHANNEL_ARGS[@]}"
     fi
 }
 
@@ -103,6 +112,7 @@ create_python_environment() {
             --name "${environment_name}" \
             "python=${python_version}" \
             pip setuptools wheel \
+            "${CONDA_CHANNEL_ARGS[@]}" \
             --yes
     fi
 }
