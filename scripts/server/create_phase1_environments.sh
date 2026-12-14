@@ -24,6 +24,7 @@ CONDA_CHANNEL_ARGS=(
     --channel https://conda.anaconda.org/conda-forge
     --channel https://conda.anaconda.org/pytorch
 )
+NORMALIZED_ENVIRONMENT_ROOT="${PROJECT_ROOT}/results/server_setup/normalized_environment_yamls"
 
 
 # 功能：在当前子进程中关闭失效代理，并禁止 pip 保存重复下载缓存。
@@ -76,25 +77,89 @@ mark_environment_ready() {
 }
 
 
-# 功能：从论文仓库的 YAML 创建或继续更新 Conda 环境。
-# 输入：环境名和 YAML 路径。
-# 输出：位于个人 Miniforge 下的独立环境。
-# 逻辑：环境不存在时创建，已存在但未完成时继续更新，便于网络中断后续跑。
+# 功能：生成不受服务器用户级镜像配置影响的环境 YAML。
+# 输入：环境名和论文原始 YAML；输出：带完整官方频道与 nodefaults 的临时 YAML 路径。
+# 逻辑：保留名称和依赖段，仅替换 channels 段，不修改九个论文源码快照。
+prepare_isolated_environment_yaml() {
+    local environment_name="$1"
+    local yaml_path="$2"
+    local normalized_yaml="${NORMALIZED_ENVIRONMENT_ROOT}/${environment_name}.yml"
+
+    mkdir -p "${NORMALIZED_ENVIRONMENT_ROOT}"
+    awk '
+        /^channels:[[:space:]]*$/ {
+            print "channels:"
+            print "  - https://repo.anaconda.com/pkgs/main"
+            print "  - https://conda.anaconda.org/conda-forge"
+            print "  - https://conda.anaconda.org/pytorch"
+            print "  - nodefaults"
+            in_channels = 1
+            next
+        }
+        in_channels && /^[^[:space:]]/ {
+            in_channels = 0
+        }
+        in_channels {
+            next
+        }
+        { print }
+    ' "${yaml_path}" > "${normalized_yaml}"
+    printf '%s\n' "${normalized_yaml}"
+}
+
+
+# 功能：从论文仓库 YAML 创建或继续更新 Conda 环境。
+# 输入：环境名和原始 YAML；输出：独立环境。
+# 逻辑：先生成带完整官方频道和 nodefaults 的副本，兼容不支持频道命令参数的旧版 conda-env。
 create_from_yaml() {
     local environment_name="$1"
     local yaml_path="$2"
     local python_path="${CONDA_ROOT}/envs/${environment_name}/bin/python"
+    local isolated_yaml
+
+    isolated_yaml="$(prepare_isolated_environment_yaml "${environment_name}" "${yaml_path}")"
 
     if [[ -x "${python_path}" ]]; then
         run_without_proxy "${CONDA_EXE_PATH}" env update \
             --name "${environment_name}" \
-            --file "${yaml_path}" \
-            "${CONDA_CHANNEL_ARGS[@]}"
+            --file "${isolated_yaml}"
     else
         run_without_proxy "${CONDA_EXE_PATH}" env create \
-            --file "${yaml_path}" \
-            "${CONDA_CHANNEL_ARGS[@]}"
+            --file "${isolated_yaml}"
     fi
+}
+
+
+# 功能：为旧版 PyTorch 扩展安装与其编译版本一致的 CUDA 运行库。
+# 输入：环境名和 Conda 包规格；输出：安装到目标环境的运行库。
+install_conda_runtime() {
+    local environment_name="$1"
+    local package_spec="$2"
+    run_without_proxy "${CONDA_EXE_PATH}" install \
+        --name "${environment_name}" \
+        "${package_spec}" \
+        "${CONDA_CHANNEL_ARGS[@]}" \
+        --yes
+}
+
+
+# 功能：构造目标环境原生库搜索路径。
+# 输入：环境名；输出：以冒号分隔的 Conda、PyTorch 和 NVIDIA 动态库目录。
+environment_library_path() {
+    local environment_name="$1"
+    local environment_prefix="${CONDA_ROOT}/envs/${environment_name}"
+    local candidate
+    local paths=("${environment_prefix}/lib")
+
+    for candidate in \
+        "${environment_prefix}"/lib/python*/site-packages/torch/lib \
+        "${environment_prefix}"/lib/python*/site-packages/nvidia/*/lib; do
+        if [[ -d "${candidate}" ]]; then
+            paths+=("${candidate}")
+        fi
+    done
+    local IFS=:
+    printf '%s\n' "${paths[*]}"
 }
 
 
@@ -152,7 +217,11 @@ verify_environment() {
     local method_key="$1"
     local environment_name="$2"
     local repository_path="$3"
-    run_without_proxy "${CONDA_EXE_PATH}" run --no-capture-output \
+    local library_path
+    library_path="$(environment_library_path "${environment_name}")"
+    run_without_proxy env \
+        LD_LIBRARY_PATH="${library_path}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+        "${CONDA_EXE_PATH}" run --no-capture-output \
         --name "${environment_name}" \
         python "${SCRIPT_DIR}/verify_phase1_environment.py" \
         --method "${method_key}" \
@@ -257,6 +326,7 @@ install_method() {
             ;;
         glop)
             create_python_environment "${environment_name}" 3.10
+            install_conda_runtime "${environment_name}" "cudatoolkit=11.7.1"
             pip_install "${environment_name}" -r "${repository_path}/requirements.txt"
             ;;
         hlgp)

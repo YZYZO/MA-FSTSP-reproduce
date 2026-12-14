@@ -62,7 +62,7 @@ class Phase1ServerEnvironmentSetupTest(unittest.TestCase):
         """当前 Miniforge 的 env update 不接受交互确认参数。"""
 
         update_block = self.script.split('env update \\\n', 1)[1].split("else", 1)[0]
-        self.assertIn('--file "${yaml_path}"', update_block)
+        self.assertIn('--file "${isolated_yaml}"', update_block)
         self.assertNotIn("--yes", update_block)
 
 

@@ -15,6 +15,26 @@ ENVIRONMENTS=(DeepMDV filmmed glop hlgp_env md_mta ncc dpn-minmaxvrp udc parco r
 REPOSITORIES=(DeepMDV FiLMMeD GLOP hlgp_cvrp MD_MTA NCC NCO_code NCO_code parco real-routing-nco)
 
 
+# 功能：构造指定 Conda 环境的原生库搜索路径。
+# 输入：环境名；输出：环境 lib、PyTorch lib 和拆分式 NVIDIA wheel 的 lib 目录。
+environment_library_path() {
+    local environment_name="$1"
+    local environment_prefix="${CONDA_ROOT}/envs/${environment_name}"
+    local candidate
+    local paths=("${environment_prefix}/lib")
+
+    for candidate in \
+        "${environment_prefix}"/lib/python*/site-packages/torch/lib \
+        "${environment_prefix}"/lib/python*/site-packages/nvidia/*/lib; do
+        if [[ -d "${candidate}" ]]; then
+            paths+=("${candidate}")
+        fi
+    done
+    local IFS=:
+    printf '%s\n' "${paths[*]}"
+}
+
+
 # 功能：在指定环境执行真实 CUDA 小矩阵运算。
 # 输入：方法、Conda 环境和仓库目录名。
 # 输出：检查器 JSON，失败时保留对应方法名。
@@ -23,7 +43,10 @@ verify_one() {
     local method_key="$1"
     local environment_name="$2"
     local repository_name="$3"
+    local library_path
+    library_path="$(environment_library_path "${environment_name}")"
     CUDA_VISIBLE_DEVICES="${GPU_ID}" \
+    LD_LIBRARY_PATH="${library_path}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
         "${CONDA_EXE_PATH}" run --no-capture-output \
         --name "${environment_name}" \
         python "${SCRIPT_DIR}/verify_phase1_environment.py" \

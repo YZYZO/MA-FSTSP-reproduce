@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -442,6 +443,35 @@ class MethodRunResult:
     stderr_path: Path
 
 
+def build_adapter_environment(
+    method: Phase1MethodSpec,
+    conda_root: Path,
+    *,
+    platform_name: str | None = None,
+) -> dict[str, str]:
+    """
+    构造论文适配器子进程的运行环境。
+    输入：方法注册项、Conda 根目录和可选平台名；输出：继承变量并补充动态库路径的环境字典。
+    逻辑：Linux 下加入环境 lib、PyTorch lib 和拆分式 NVIDIA wheel 目录，兼容旧 CUDA 扩展。
+    """
+
+    environment = os.environ.copy()
+    platform_name = os.name if platform_name is None else platform_name
+    if platform_name == 'nt':
+        return environment
+
+    environment_prefix = Path(conda_root).absolute() / 'envs' / method.conda_environment
+    library_paths = [environment_prefix / 'lib']
+    library_paths.extend(environment_prefix.glob('lib/python*/site-packages/torch/lib'))
+    library_paths.extend(environment_prefix.glob('lib/python*/site-packages/nvidia/*/lib'))
+    existing_paths = [str(path) for path in library_paths if path.is_dir()]
+    inherited_path = environment.get('LD_LIBRARY_PATH')
+    if inherited_path:
+        existing_paths.append(inherited_path)
+    environment['LD_LIBRARY_PATH'] = os.pathsep.join(existing_paths)
+    return environment
+
+
 def run_method_adapter(
     method: Phase1MethodSpec,
     *,
@@ -481,6 +511,7 @@ def run_method_adapter(
     completed = subprocess.run(
         command,
         cwd=Path(dev_root).absolute() / method.repository,
+        env=build_adapter_environment(method, conda_root),
         text=True,
         capture_output=True,
         timeout=timeout_seconds,
