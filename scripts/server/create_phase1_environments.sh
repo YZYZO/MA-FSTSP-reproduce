@@ -23,12 +23,24 @@ METHODS=(deepmdv filmmed glop hlgp md_mta ncc dpn udc parco rrnco)
 # 输出：被调用命令的标准输出和退出码。
 # 逻辑：只修改本次子进程环境，不改变服务器或其他用户的代理设置。
 run_without_proxy() {
-    env \
-        -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
-        -u http_proxy -u https_proxy -u all_proxy \
-        PIP_NO_CACHE_DIR=1 \
-        PIP_DISABLE_PIP_VERSION_CHECK=1 \
-        "$@"
+    # 可选共享缓存用于服务器迁移：相同 PyTorch 轮子只下载一次；未设置时保持原来的无缓存行为。
+    if [[ -n "${PHASE1_PIP_CACHE_DIR:-}" ]]; then
+        mkdir -p "${PHASE1_PIP_CACHE_DIR}"
+        env \
+            -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+            -u http_proxy -u https_proxy -u all_proxy \
+            -u PIP_NO_CACHE_DIR \
+            PIP_CACHE_DIR="${PHASE1_PIP_CACHE_DIR}" \
+            PIP_DISABLE_PIP_VERSION_CHECK=1 \
+            "$@"
+    else
+        env \
+            -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+            -u http_proxy -u https_proxy -u all_proxy \
+            PIP_NO_CACHE_DIR=1 \
+            PIP_DISABLE_PIP_VERSION_CHECK=1 \
+            "$@"
+    fi
 }
 
 
